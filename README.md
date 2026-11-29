@@ -6,6 +6,7 @@
 
 | 路径 | 用途 |
 |---|---|
+| `.agents/skills/` | 项目级 MCP 开发 Agent Skills；以本仓库为工作目录时供 Codex 发现。 |
 | `src/` | MCP Server 与 WebGAL 适配层源码。 |
 | `tests/` | 协议和工程操作测试。 |
 | `config/` | 示例配置；实际路径、令牌与密钥不要提交。 |
@@ -24,3 +25,5 @@
 ## 文档
 
 参见 [参考资料索引](docs/reference/README.md)。
+
+已安装技能的来源及适用边界参见 [技能来源记录](docs/reference/skills/README.md)。

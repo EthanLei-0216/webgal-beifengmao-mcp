@@ -16,3 +16,7 @@
 4. [Build with Agent Skills](mcp-official/modelcontextprotocol/docs/docs/2026-07-28/develop/build-with-agent-skills.mdx)：官方推荐的开发辅助技能与本地分发路径。该指南所介绍的技能**没有安装到此仓库**；它们也不是 MCP Server 的运行时代码。
 
 MCP 官方文档仓库的非规范文档依其 `LICENSE` 声明按 CC-BY-4.0 授权；规范内容及代码的授权以该仓库 `LICENSE` 为准。TypeScript SDK 文档的授权以其仓库 `LICENSE` 为准。本地快照保留各仓库的完整 `LICENSE` 文件。
+
+## 项目级 Agent Skills
+
+`.agents/skills/` 中安装了 `build-mcp-server`、`build-mcp-app` 和 `build-mcpb`。详见 [来源与适用说明](skills/README.md)。
