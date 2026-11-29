@@ -8,6 +8,10 @@ import {
   listScenes, listScenesInputSchema, listScenesOutputSchema,
   readScene, readSceneInputSchema, readSceneOutputSchema,
 } from './tools/scene-reading.js';
+import {
+  listAssets, listAssetsInputSchema, listAssetsOutputSchema,
+  readConfig, readConfigInputSchema, readConfigOutputSchema,
+} from './tools/config-assets.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -77,6 +81,28 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
     async (input) => readScene(input, discoveryOptions),
+  );
+
+  server.registerTool(
+    'read_config',
+    {
+      description: 'Read a saved game/config.txt and return parsed values, source lines, raw-byte SHA-256, and optional original text. Does not read unsaved editor settings or modify files.',
+      inputSchema: readConfigInputSchema,
+      outputSchema: readConfigOutputSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (input) => readConfig(input, discoveryOptions),
+  );
+
+  server.registerTool(
+    'list_assets',
+    {
+      description: 'Browse one saved game asset category with relative paths, metadata, filters, pagination, and scan limits. Does not inspect model dependencies, shared libraries, or modify files.',
+      inputSchema: listAssetsInputSchema,
+      outputSchema: listAssetsOutputSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (input) => listAssets(input, discoveryOptions),
   );
 
   return server;
