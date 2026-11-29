@@ -10,7 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const entry = join(root, 'dist', 'index.js');
 
-test('a real stdio client discovers and calls both tools', { timeout: 15_000 }, async () => {
+test('a real stdio client discovers and calls baseline ping and echo tools', { timeout: 15_000 }, async () => {
   const client = new Client({ name: 'integration-test', version: '1.0.0' });
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -21,8 +21,14 @@ test('a real stdio client discovers and calls both tools', { timeout: 15_000 }, 
   try {
     await client.connect(transport);
     const listed = await client.listTools();
-    assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), ['echo', 'ping']);
-    assert.deepEqual(listed.tools.find((tool) => tool.name === 'echo').inputSchema.required, ['text']);
+    const pingTool = listed.tools.find((tool) => tool.name === 'ping');
+    const echoTool = listed.tools.find((tool) => tool.name === 'echo');
+    assert.ok(pingTool, 'baseline ping tool should be listed');
+    assert.ok(echoTool, 'baseline echo tool should be listed');
+    assert.equal(pingTool.annotations?.readOnlyHint, true);
+    assert.equal(echoTool.annotations?.readOnlyHint, true);
+    assert.deepEqual(echoTool.inputSchema.required, ['text']);
+    assert.equal(echoTool.inputSchema.additionalProperties, false);
 
     const ping = await client.callTool({ name: 'ping' });
     assert.equal(ping.isError, undefined);
