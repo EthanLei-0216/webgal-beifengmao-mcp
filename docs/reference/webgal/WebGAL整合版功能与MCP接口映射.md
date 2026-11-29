@@ -50,7 +50,7 @@
 
 ### 2.2 内部数据接口：优先用于可结构化读写的能力
 
-**Terre 编辑器接口。** 本机 `public/assets/index-f95daee0.js` 含下列相对路径；属于打包前端调用的内部路由，尚未证明其独立客户端兼容性。
+**Terre 编辑器接口。** 当前 `public/index.html` 实际加载的编辑器打包入口为 `public/assets/webvideo-plus-a5e50669034d.js`（初版调查曾引用 `index-f95daee0.js`），其中包含下列前端调用的内部路由，尚未证明其独立客户端兼容性。此外，随包 `video-export/source/` 的 C# 源码未包含 `ProjectTransactions` 与 `AutomaticBackups` 类定义，提交与恢复的后端原子性不能仅从路由调用点推断，须经阶段 3 隔离实测确认。
 
 | 领域 | 发现的路由族 | 典型数据 |
 |---|---|---|
@@ -227,12 +227,12 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 
 | 能力组 | 合适的工具/资源形态 | 返回物应包含 |
 |---|---|---|
-| 发现与读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`list_assets`、`inspect_model`、`read_config` | 实际根目录、引擎 ID/版本、内容哈希、资源路径与依赖。 |
-| 生成与修改 | `create_project`、`validate_script`、`plan_scene_patch`、`commit_scene_patch`、`create_scene`、`upload_asset`、`update_config` | 改前/改后差异、解析结果、受影响场景、备份 ID、创建任务状态与落盘核验；提交需验证预期哈希。 |
-| 演出检查 | `inspect_script_state`、`check_asset_dependencies`、`read_effect_catalog`、`compute_timing`、`preview_at_statement` | 可机器核查的错误与警告、目标句定位、是否真正取得预览。 |
+| 发现与读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`list_assets`、`inspect_model`、`read_config` | `rootId`/`projectId`、相对路径、引擎 ID/版本（含 `unknown`）、场景原文单一 `sha256`、资源路径与依赖。 |
+| 生成与修改 | `create_project`、`validate_script`、`plan_scene_patch`、`commit_scene_patch`、`create_scene`、`upload_asset`、`update_config` | 改前/改后差异、解析结果、受影响场景、`appliedState`、`retryable`、备份 ID、创建任务状态与落盘核验；改写已有文本须验证预期 `sha256`。 |
+| 演出检查 | `inspect_script_state`、`check_asset_dependencies`、`read_effect_catalog`、`read_cached_timing`、`run_timing_analysis`（有副作用任务）、`preview_at_statement` | 可机器核查的错误与警告、目标句定位、是否真正取得预览（区分只读读取时间与入队分析任务）。 |
 | 批量制作 | `plan_id_completion`、`plan_expression_prep`、`plan_auto_exit`、`plan_filter_change`、`plan_batch_next` | 只读变更计划先于提交；每项标明具体原句与选区。 |
-| 视频导出 | `get_export_capabilities`、`queue_export`、`get_export_job`、`cancel_or_retry_job`、`verify_export_file` | 任务 ID、状态、扫描报告、返回路径、实际文件的媒体信息。 |
-| 回退 | `list_backups`、`preview_restore_diff`、`restore_backup` | 目标版本、场景与差异；恢复前保存当前版本。 |
+| 视频导出 | `get_export_capabilities`、`queue_export`、`get_export_job`、`cancel_or_retry_job`、`verify_export_file` | 任务 ID、状态、`subtitleWarning` / `scanWarningCount` / 实际引擎信息、交付输出位置及媒体信息。 |
+| 回退 | `list_backups`、`preview_restore_diff`、`restore_backup` | 目标版本、场景与差异；恢复前校验当前 `sha256` 并保存当前版本。 |
 
 这些是 **MCP 设计候选名称**，不是已经存在的本机路由。WebVideo+ 的 `WebVideoProject.commit` 展示了整合版内部的写入事务顺序：解析计划、冲刷编辑缓冲区、比对磁盘内容、备份、提交、再读回；运行中的 `video-project.json` 与任务状态文件也不应绕过状态直接改写。MCP 层的工具描述、读写分离、参数校验与受控写入规范已统一沉淀至 [开发规范](../../development/开发规范.md)。
 
@@ -272,8 +272,8 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 | 二改使用说明 | `WebGAL-Integrated/使用说明.md` | 二改新增演出、时间轴、视频、批量与 AI 的用户级说明。 |
 | 编辑器语句菜单 | `WebGAL-Integrated/video-export/product-ui/game-tools.js` | 可插入的命令类别及游戏工具。 |
 | Video+ 工具栏 | `WebGAL-Integrated/video-export/product-ui/toolbar.js` | 批量、导入、检查与导出按钮。 |
-| Terre 打包前端 | `WebGAL-Integrated/public/assets/index-f95daee0.js` | 内部 `/api/manageGame`、`/api/assets`、`/api/manageTemplate` 路由字面量。 |
-| WebVideo+ 服务源码 | `WebGAL-Integrated/video-export/source/app/QueueService.cs`、`SharedAssetsApi.cs`、`ProjectResources.cs` | 本机服务、认证、导出任务、共享素材和项目创建。 |
+| Terre 打包前端 | `WebGAL-Integrated/public/index.html`、`public/assets/webvideo-plus-a5e50669034d.js`（原 `index-f95daee0.js`） | 当前活动编辑器 bundle 与内部 `/api/manageGame`、`/api/assets`、`/api/manageTemplate` 路由字面量。 |
+| WebVideo+ 服务源码 | `WebGAL-Integrated/video-export/source/app/QueueService.cs`、`SharedAssetsApi.cs`、`ProjectResources.cs`（不含 `ProjectTransactions`/`AutomaticBackups` 实现） | 本机服务、认证、导出任务、共享素材和项目创建（后端提交/恢复原子性待实测）。 |
 | WebVideo+ 前端桥 | `WebGAL-Integrated/video-export/features/core/project-bridge.js`、`project-core.js` | 场景提交、缓冲区/磁盘一致性、备份和制作元数据。 |
 | 指定手册 | `适用于二改版的工业化脚本助手AI提示词/WebGAL同人文二创制作手册-Agent专用版（人工勿用！）.md` | Agent 创作目标、脚本约定、案例、验收与交付。 |
 | 官方基础规范 | [WebGAL 脚本命令](https://docs.openwebgal.com/script-reference/commands/)、[资源目录](https://docs.openwebgal.com/resources)、[游戏配置](https://docs.openwebgal.com/config.html) | 公开脚本/工程格式的解释；新版本文档不替代本机实测。 |
