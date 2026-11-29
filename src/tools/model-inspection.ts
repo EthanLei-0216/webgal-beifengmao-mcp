@@ -27,7 +27,7 @@ export const inspectModelOutputSchema = z.object({
   coreFiles: z.object({ moc: z.string().optional(), textures: z.array(z.string()), physics: z.string().optional(), pose: z.string().optional(), displayInfo: z.string().optional() }),
   motionSummary: pageSchema, motions: z.array(z.object({ key: z.string(), borrowed: z.boolean(), fileCount: z.number(), files: z.array(z.string()) })),
   expressionSummary: pageSchema, expressions: z.array(z.object({ name: z.string(), borrowed: z.boolean(), file: z.string().optional() })),
-  dependencySummary: z.object({ totalUniqueReferences: z.number(), checkedCount: z.number(), existingCount: z.number(), missingCount: z.number(), externalCount: z.number(), checkTruncated: z.boolean(), missingSample: z.array(z.string()), externalSample: z.array(z.string()) }),
+  dependencySummary: z.object({ checkScope: z.literal('core_and_returned_page'), totalUniqueReferences: z.number().int(), checkedCount: z.number().int(), uncheckedCount: z.number().int(), existingCount: z.number().int(), missingCount: z.number().int(), externalCount: z.number().int(), checkTruncated: z.boolean(), missingSample: z.array(z.string()), externalSample: z.array(z.string()) }),
   warnings: z.array(z.string()),
 });
 type ModelOptions = DiscoveryOptions & { maxDepth?: number; maxNodes?: number; maxCheckedFiles?: number };
@@ -234,8 +234,8 @@ export async function inspectModel(input: z.output<typeof inspectModelInputSchem
       ...(libraryId ? { libraryId } : {}), format: data.format, sizeBytes: rootSize, ...(data.modelName ? { modelName: safeLabel(data.modelName) } : {}), ...(data.version !== undefined ? { version: typeof data.version === 'string' ? safeLabel(data.version) : data.version } : {}),
       groups: data.groups.map(safeLabel), ...(beifengMetadata ? { beifengMetadata } : {}), ...(data.format === 'mygo_aggregate' ? { subModels } : {}), coreFiles: data.core,
       motionSummary: motionPage.summary, motions: motionPage.selected.map(({ key, borrowed, fileCount, files }) => ({ key: safeLabel(key), borrowed, fileCount, files })),
-      expressionSummary: expressionPage.summary, expressions: expressionPage.selected.map((item) => ({ ...item, name: safeLabel(item.name) })), dependencySummary: { totalUniqueReferences: seenRefs.size,
-        checkedCount, existingCount, missingCount, externalCount: external.size, checkTruncated, missingSample, externalSample: [...external].slice(0, 50).map(safeLabel) }, warnings });
+      expressionSummary: expressionPage.summary, expressions: expressionPage.selected.map((item) => ({ ...item, name: safeLabel(item.name) })), dependencySummary: { checkScope: 'core_and_returned_page', totalUniqueReferences: seenRefs.size,
+        checkedCount, uncheckedCount: Math.max(0, seenRefs.size - checkedCount), existingCount, missingCount, externalCount: external.size, checkTruncated, missingSample, externalSample: [...external].slice(0, 50).map(safeLabel) }, warnings });
   } catch (error) {
     const message = String(error);
     if (message.includes('Reference cycle')) return businessError('MODEL_REFERENCE_CYCLE', 'Aggregate model reference cycle detected');

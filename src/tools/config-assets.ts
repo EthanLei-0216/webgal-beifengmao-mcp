@@ -41,7 +41,8 @@ const assetEntrySchema = z.object({
 });
 export const listAssetsOutputSchema = z.object({
   projectId: z.string(), category: z.enum(categories), prefix: z.string(), recursive: z.boolean(),
-  total: z.number().int(), offset: z.number().int(), limit: z.number().int(), truncated: z.boolean(),
+  total: z.number().int(), directoryCount: z.number().int(), fileCount: z.number().int(),
+  offset: z.number().int(), limit: z.number().int(), truncated: z.boolean(),
   scanTruncated: z.boolean(), nextOffset: z.number().int().optional(), warnings: z.array(z.string()),
   entries: z.array(assetEntrySchema),
 });
@@ -132,7 +133,8 @@ export async function listAssets(input: z.output<typeof listAssetsInputSchema>, 
   const warnings: string[] = [];
   const empty = () => structuredResult(listAssetsOutputSchema, {
     projectId: input.projectId, category: input.category, prefix: '', recursive: input.recursive,
-    total: 0, offset: input.offset, limit: input.limit, truncated: false, scanTruncated: false, warnings, entries: [],
+    total: 0, directoryCount: 0, fileCount: 0, offset: input.offset, limit: input.limit,
+    truncated: false, scanTruncated: false, warnings, entries: [],
   });
   try { await lstat(path.join(context.projectDir, 'game', input.category)); }
   catch (error) {
@@ -209,11 +211,13 @@ export async function listAssets(input: z.output<typeof listAssetsInputSchema>, 
   if (scanTruncated) warnings.push('Scan limit reached; use recursive: false for layered browsing or narrow prefix');
   entries.sort(compareEntries);
   const total = entries.length;
+  const directoryCount = entries.filter((item) => item.kind === 'directory').length;
+  const fileCount = total - directoryCount;
   const selected = entries.slice(input.offset, input.offset + input.limit);
   const nextOffset = input.offset + selected.length;
   return structuredResult(listAssetsOutputSchema, {
     projectId: input.projectId, category: input.category, prefix, recursive: input.recursive,
-    total, offset: input.offset, limit: input.limit, truncated: scanTruncated || nextOffset < total,
+    total, directoryCount, fileCount, offset: input.offset, limit: input.limit, truncated: scanTruncated || nextOffset < total,
     scanTruncated, ...(nextOffset < total ? { nextOffset } : {}), warnings, entries: selected,
   });
 }

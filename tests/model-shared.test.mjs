@@ -89,6 +89,8 @@ test('Cubism 3 and 2 parse valid cross-directory dependencies, filtering and mis
   const input = (modelPath, extra = {}) => inspectModelInputSchema.parse({ projectId: 'project', modelPath, ...extra });
   const first = value(await inspectModel(input('新/hero/hero.model3.json'), options));
   assert.equal(first.format, 'live2d_cubism3'); assert.equal(first.motionSummary.borrowedCount, 1); assert.equal(first.motions.length, 1);
+  assert.equal(first.dependencySummary.checkScope, 'core_and_returned_page');
+  assert.equal(first.dependencySummary.uncheckedCount, first.dependencySummary.totalUniqueReferences - first.dependencySummary.checkedCount);
   assert.equal(first.dependencySummary.missingCount, 1);
   assert.equal(first.beifengMetadata.character, 'hero');
   const second = value(await inspectModel(input('新/hero/hero.model3.json', { includeBorrowed: true, motionQuery: '借用', expressionQuery: '借用', limit: 1 }), options));

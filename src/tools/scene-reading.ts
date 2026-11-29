@@ -39,7 +39,7 @@ export const readSceneOutputSchema = z.object({
   sha256: z.string(), sizeBytes: z.number().int(), hasBom: z.boolean(),
   lineEnding: z.enum(['crlf', 'lf', 'mixed', 'none']), totalLines: z.number().int(),
   startLine: z.number().int(), endLine: z.number().int(), returnedLines: z.number().int(),
-  truncated: z.boolean(), nextStartLine: z.number().int().optional(),
+  truncated: z.boolean(), hasMore: z.boolean(), nextStartLine: z.number().int().optional(),
   canUseAsFullWriteBaseline: z.boolean(), text: z.string(),
 });
 
@@ -187,11 +187,12 @@ export async function readScene(input: z.output<typeof readSceneInputSchema>, op
   }
   const endLine = returnedLines ? input.startLine + returnedLines - 1 : 0;
   const truncated = partialLine || (totalLines > 0 && (input.startLine > 1 || endLine < totalLines));
+  const hasMore = partialLine || (endLine > 0 && endLine < totalLines);
   return structuredResult(readSceneOutputSchema, {
     projectId: input.projectId, scenePath: relativeScenePath(input.scenePath),
     projectRelativePath: projectRelativePath(relativeScenePath(input.scenePath)), sha256, sizeBytes: raw.length,
     hasBom, lineEnding: lineEnding(fullText), totalLines, startLine: input.startLine, endLine, returnedLines,
-    truncated, ...(!partialLine && endLine < totalLines && endLine > 0 ? { nextStartLine: endLine + 1 } : {}),
+    truncated, hasMore, ...(!partialLine && endLine < totalLines && endLine > 0 ? { nextStartLine: endLine + 1 } : {}),
     canUseAsFullWriteBaseline: !truncated, text,
   });
 }

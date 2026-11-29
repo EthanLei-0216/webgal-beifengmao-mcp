@@ -141,6 +141,8 @@ test('list_assets browses levels, filters recursive paths, and paginates determi
     assert.deepEqual(filtered.entries.map((item) => item.assetPath), ['hero.PNG', '新/sub/b.png']);
     const page = (await call(client, 'list_assets', { projectId, category: 'figure', recursive: true, offset: 1, limit: 2 })).value;
     assert.equal(page.total, 5);
+    assert.equal(page.directoryCount, 2);
+    assert.equal(page.fileCount, 3);
     assert.equal(page.truncated, true);
     assert.equal(page.scanTruncated, false);
     assert.equal(page.nextOffset, 3);
