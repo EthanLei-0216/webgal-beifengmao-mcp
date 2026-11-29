@@ -75,3 +75,13 @@
 - **细则遵循**：代码组织、Tool Schema 与 Annotations、受控写入事务顺序、安全与测试分层均遵循 `docs/development/开发规范.md`。
 - **实测与状态回填**：每完成一项工具实现、重构或本机接口实测，必须同步更新 `docs/development/实现与验证记录.md`；如修正或补充了对整合版接口的认知，同步回填 `docs/reference/webgal/WebGAL整合版功能与MCP接口映射.md`。
 - **约束文件同步**：任何对本文件的修改，必须同步更新同级目录下的 `AGENTS.md` 与 `GEMINI.md`。
+
+---
+
+## Git 提交与分支行为约束
+
+- **权限边界**：只读命令（`git status`、`git diff`、`git log`）随时可用；未经用户明确指令，不得自主执行 `git commit` 或 `git push`。
+- **禁止高风险操作**：除非用户明确授权，严禁执行 `git push --force`、`git reset --hard`、`git clean -fd`、`--no-verify`（跳过钩子）或改写已推送历史。
+- **分支纪律**：`main` 始终保持可编译且测试通过；涉及代码功能、多文件重构或阶段 3 接口试验时，优先从 `main` 切出短期分支（`feat/*`、`fix/*`、`docs/*`、`refactor/*`、`spike/*`）验证通过后再合入并清理分支。
+- **提交前核对**：仅暂存本次任务相关文件（避免无差别 `git add -A`）；提交前确认 `git status`、`git diff --check` 无异常，无本机真实路径/密钥/令牌泄露，且同级 `AGENTS.md` 与 `GEMINI.md` 保持同步；涉及代码改动时须先通过 `npm run typecheck` 与 `npm test`。
+- **提交粒度与格式**：保持原子提交（一次提交聚焦单一逻辑目的），推荐使用 Conventional Commits 格式（如 `feat:`、`fix:`、`docs:`、`refactor:`、`test:`、`chore:`）。
