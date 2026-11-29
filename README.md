@@ -8,11 +8,12 @@
 
 ```sh
 npm ci
+npm run check:agent-docs
 npm run typecheck
 npm test
 ```
 
-`npm test` 先编译，再用真实 stdio 子进程运行集成测试。测试覆盖工具发现、`ping`、`echo`、非法参数拒绝、stdout 协议纯净性以及 stdin 关闭后的正常退出。
+`npm test` 依次检查 `AGENTS.md` / `GEMINI.md` 同步、编译 TypeScript，并自动运行 `tests/` 下的 `*.test.mjs` 测试套件。当前基础设施集成测试通过真实 stdio 子进程验证 `ping` 与 `echo` 发现和调用、非法参数拒绝、stdout 协议纯净性以及 stdin 关闭后的正常退出。
 
 ## 启动
 

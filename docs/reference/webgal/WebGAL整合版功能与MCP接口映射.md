@@ -1,6 +1,6 @@
 # WebGAL 北风猫整合版功能与 MCP 接口映射
 
-本文面向准备为本机 WebGAL 整合版开发 MCP Server 的实现者。功能清单以 `D:\software\webgal-beifengmao\webgal-main\WebGAL-Integrated` 这份安装为准；同时把《WebGAL同人文二创制作手册-Agent专用版（人工勿用！）》逐类配对。关键结论是：**剧本和工程文件是可公开理解的创作格式；Terre 与 WebVideo+ 的 HTTP/JS 入口是版本绑定的内部接口；手册中的创作判断与验收要求是 Agent 工作流，不能直接等同于软件 API。**
+本文面向准备为本机 WebGAL 整合版开发 MCP Server 的实现者。功能清单以本机整合版安装目录 `<WEBGAL_INSTALL_ROOT>`（即 `WebGAL-Integrated`，实际路径运行时通过本地配置提供）为准；同时把《WebGAL同人文二创制作手册-Agent专用版（人工勿用！）》逐类配对。关键结论是：**剧本和工程文件是可公开理解的创作格式；Terre 与 WebVideo+ 的 HTTP/JS 入口是版本绑定的内部接口；手册中的创作判断与验收要求是 Agent 工作流，不能直接等同于软件 API。**
 
 ## 1. 版本、范围与证据等级
 
@@ -228,7 +228,7 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 | 能力组 | 合适的工具/资源形态 | 返回物应包含 |
 |---|---|---|
 | 发现与读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`list_assets`、`inspect_model`、`read_config` | 实际根目录、引擎 ID/版本、内容哈希、资源路径与依赖。 |
-| 生成与修改 | `validate_script`、`plan_scene_patch`、`commit_scene_patch`、`create_scene`、`upload_asset`、`update_config` | 改前/改后差异、解析结果、受影响场景、备份 ID；提交需验证预期哈希。 |
+| 生成与修改 | `create_project`、`validate_script`、`plan_scene_patch`、`commit_scene_patch`、`create_scene`、`upload_asset`、`update_config` | 改前/改后差异、解析结果、受影响场景、备份 ID、创建任务状态与落盘核验；提交需验证预期哈希。 |
 | 演出检查 | `inspect_script_state`、`check_asset_dependencies`、`read_effect_catalog`、`compute_timing`、`preview_at_statement` | 可机器核查的错误与警告、目标句定位、是否真正取得预览。 |
 | 批量制作 | `plan_id_completion`、`plan_expression_prep`、`plan_auto_exit`、`plan_filter_change`、`plan_batch_next` | 只读变更计划先于提交；每项标明具体原句与选区。 |
 | 视频导出 | `get_export_capabilities`、`queue_export`、`get_export_job`、`cancel_or_retry_job`、`verify_export_file` | 任务 ID、状态、扫描报告、返回路径、实际文件的媒体信息。 |
