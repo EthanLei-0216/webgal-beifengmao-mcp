@@ -1,0 +1,13 @@
+{
+  "projectRoots": [
+    { "id": "games", "path": "<PROJECT_ROOT>", "kind": "collection" },
+    { "id": "sample", "path": "<SINGLE_PROJECT_ROOT>", "kind": "project" }
+  ],
+  "installRoot": "<WEBGAL_INSTALL_ROOT>",
+  "sharedAssetRoots": [
+    { "id": "shared", "path": "<SHARED_ASSET_ROOT>", "libraryId": "library-example" }
+  ],
+  "exportRoots": [
+    { "id": "exports", "path": "<EXPORT_ROOT>" }
+  ]
+}
