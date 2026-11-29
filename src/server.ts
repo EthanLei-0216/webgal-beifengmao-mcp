@@ -12,6 +12,9 @@ import {
   listAssets, listAssetsInputSchema, listAssetsOutputSchema,
   readConfig, readConfigInputSchema, readConfigOutputSchema,
 } from './tools/config-assets.js';
+import { listSharedLibraries, listSharedLibrariesInputSchema, listSharedLibrariesOutputSchema, resolveSharedAsset, resolveSharedAssetInputSchema, resolveSharedAssetOutputSchema } from './tools/shared-assets.js';
+import { inspectModel, inspectModelInputSchema, inspectModelOutputSchema } from './tools/model-inspection.js';
+import { readLocalPresets, readLocalPresetsInputSchema, readLocalPresetsOutputSchema } from './tools/local-presets.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -104,6 +107,19 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
     },
     async (input) => listAssets(input, discoveryOptions),
   );
+
+  server.registerTool('list_shared_libraries', { description: 'List locally authorized shared libraries and non-path registration clues; never grants access from the registry.',
+    inputSchema: listSharedLibrariesInputSchema, outputSchema: listSharedLibrariesOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => listSharedLibraries(input, discoveryOptions));
+  server.registerTool('resolve_shared_asset', { description: 'Resolve an offline shared reference against a project copy or authorized shared library; return metadata only.',
+    inputSchema: resolveSharedAssetInputSchema, outputSchema: resolveSharedAssetOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => resolveSharedAsset(input, discoveryOptions));
+  server.registerTool('inspect_model', { description: 'Inspect a saved Live2D or MyGO aggregate model and bounded local dependencies without contacting the editor.',
+    inputSchema: inspectModelInputSchema, outputSchema: inspectModelOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => inspectModel(input, discoveryOptions));
+  server.registerTool('read_local_presets', { description: 'Read static mappings, bundled presets, templates, and project animation metadata from authorized local files.',
+    inputSchema: readLocalPresetsInputSchema, outputSchema: readLocalPresetsOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => readLocalPresets(input, discoveryOptions));
 
   return server;
 }

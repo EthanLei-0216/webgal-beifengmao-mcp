@@ -182,6 +182,10 @@ const installReadAllowlist = new Set([
   'webvideo-plus.json',
   'video-export/product.json',
   'public/assets/video-export-service.json',
+  'WebVideoData/user-data/character-map/characters.json',
+  'WebVideoData/user-data/anogo-actions/actions.json',
+  'WebVideoData/user-data/shared-assets.json',
+  'video-export/browser/navigation-metadata.js',
 ]);
 
 export function createPathAuthorizer(state: ConfigState) {
@@ -256,6 +260,11 @@ export function createPathAuthorizer(state: ConfigState) {
       const normalized = path.posix.normalize(validateRelative(relativePath, false).split(path.sep).join('/'));
       if (!installReadAllowlist.has(normalized)) throw new PathSecurityError('Installation file is not on the read allowlist');
       return resolveToolInputPath(root, normalized, { ...options, expectedType: 'file', allowMissing: false });
+    },
+    async installTemplatesDir(options: ResolveOptions = {}) {
+      const root = requireConfig().installRoot;
+      if (!root) throw new PathSecurityError('Installation root is not configured');
+      return resolveToolInputPath(root, 'public/templates', { ...options, expectedType: 'directory', allowMissing: false });
     },
     async sharedRead(rootId: string, relativePath: string, options: ResolveOptions = {}) {
       return resolveToolInputPath(rootById(requireConfig().sharedAssetRoots, rootId).path, relativePath, { ...options, allowMissing: false });

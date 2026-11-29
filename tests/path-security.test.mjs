@@ -323,3 +323,20 @@ test('nested project under installation permits project reads and guards program
     await assert.rejects(mixedVideoExportAuth.projectWrite('ve', 'bypass.json'), PathSecurityError);
   }
 });
+
+test('stage 2.5 installation read allowlist permits only fixed metadata and templates directory', async (t) => {
+  const { base, project } = await fixture(t);
+  const install = path.join(base, 'install');
+  const allowed = ['WebVideoData/user-data/character-map/characters.json', 'WebVideoData/user-data/anogo-actions/actions.json',
+    'WebVideoData/user-data/shared-assets.json', 'video-export/browser/navigation-metadata.js'];
+  const denied = ['WebVideoData/config.json', 'WebVideoData/service.log', 'public/index.html', 'public/templates/MyGO/index.js'];
+  for (const relative of [...allowed, ...denied]) {
+    const file = path.join(install, ...relative.split('/'));
+    await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, '{}');
+  }
+  await mkdir(path.join(install, 'public', 'templates', 'MyGO'), { recursive: true });
+  const auth = createPathAuthorizer({ status: 'configured', config: { projectRoots: [{ id: 'p', path: project, kind: 'project' }], installRoot: install, sharedAssetRoots: [], exportRoots: [] } });
+  for (const relative of allowed) assert.equal(await auth.installRead(relative), await realpath(path.join(install, ...relative.split('/'))));
+  for (const relative of denied) await assert.rejects(auth.installRead(relative), PathSecurityError);
+  assert.equal(await auth.installTemplatesDir(), await realpath(path.join(install, 'public', 'templates')));
+});
