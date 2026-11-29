@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "webgal-beifengmao": {
+      "command": "node",
+      "args": ["PATH_TO_REPO/dist/index.js"]
+    }
+  }
+}

@@ -4,6 +4,11 @@ coverage/
 .env
 .env.*
 !.env.example
+config/*
+!config/.gitkeep
+!config/*.example.json
+!config/*.example.toml
+.codex/
 *.log
 .DS_Store
 Thumbs.db

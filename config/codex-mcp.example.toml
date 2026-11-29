@@ -1,0 +1,4 @@
+# Copy this table into your Codex config.toml, then replace PATH_TO_REPO.
+[mcp_servers.webgal-beifengmao]
+command = "node"
+args = ["PATH_TO_REPO/dist/index.js"]

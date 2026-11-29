@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const entry = join(root, 'dist', 'index.js');
+
+test('a real stdio client discovers and calls both tools', { timeout: 15_000 }, async () => {
+  const client = new Client({ name: 'integration-test', version: '1.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [entry],
+    cwd: root,
+  });
+
+  try {
+    await client.connect(transport);
+    const listed = await client.listTools();
+    assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), ['echo', 'ping']);
+    assert.deepEqual(listed.tools.find((tool) => tool.name === 'echo').inputSchema.required, ['text']);
+
+    const ping = await client.callTool({ name: 'ping' });
+    assert.equal(ping.isError, undefined);
+    assert.deepEqual(ping.content, [{ type: 'text', text: 'pong' }]);
+
+    const text = '你好，WebGAL MCP!';
+    const echo = await client.callTool({ name: 'echo', arguments: { text } });
+    assert.equal(echo.isError, undefined);
+    assert.deepEqual(echo.content, [{ type: 'text', text }]);
+
+    const invalid = await client.callTool({ name: 'echo', arguments: { text: 123 } });
+    assert.equal(invalid.isError, true);
+    assert.match(JSON.stringify(invalid.content), /text/);
+
+    const missing = await client.callTool({ name: 'echo', arguments: {} });
+    assert.equal(missing.isError, true);
+  } finally {
+    await client.close();
+  }
+});
+
+test('closing stdin lets the server exit and stdout stays protocol-only', { timeout: 15_000 }, async () => {
+  const child = spawn(process.execPath, [entry], {
+    cwd: root,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+
+  try {
+    child.stdin.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'eof-test', version: '1.0.0' },
+      },
+    }) + '\n');
+
+    const deadline = Date.now() + 5_000;
+    while (!stdout.includes('\n') && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(stdout.includes('\n'), `no initialize response; stderr: ${stderr}`);
+    const response = JSON.parse(stdout.trim().split(/\r?\n/)[0]);
+    assert.equal(response.id, 1);
+    assert.equal(response.result.serverInfo.name, 'webgal-beifengmao-mcp');
+
+    child.stdin.end();
+    let timeout;
+    const exitTimeout = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('server did not exit after stdin EOF')), 5_000);
+    });
+    const [code, signal] = await Promise.race([once(child, 'close'), exitTimeout])
+      .finally(() => clearTimeout(timeout));
+    assert.equal(code, 0);
+    assert.equal(signal, null);
+    assert.ok(stderr.includes('listening on stdio'));
+    for (const line of stdout.trim().split(/\r?\n/)) {
+      assert.equal(JSON.parse(line).jsonrpc, '2.0');
+    }
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+});
