@@ -4,6 +4,10 @@ import {
   getProjectVersion, getProjectVersionInputSchema, getProjectVersionOutputSchema,
   listProjects, listProjectsInputSchema, listProjectsOutputSchema, type DiscoveryOptions,
 } from './tools/project-discovery.js';
+import {
+  listScenes, listScenesInputSchema, listScenesOutputSchema,
+  readScene, readSceneInputSchema, readSceneOutputSchema,
+} from './tools/scene-reading.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -51,6 +55,28 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
     async (input) => getProjectVersion(input, discoveryOptions),
+  );
+
+  server.registerTool(
+    'list_scenes',
+    {
+      description: 'List saved .txt scenes in one configured WebGAL project, returning paged relative paths and file metadata. Does not read scene contents or edit files.',
+      inputSchema: listScenesInputSchema,
+      outputSchema: listScenesOutputSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (input) => listScenes(input, discoveryOptions),
+  );
+
+  server.registerTool(
+    'read_scene',
+    {
+      description: 'Read saved scene text with original-byte SHA-256, encoding and line metadata, and bounded 1-based continuation. Does not read unsaved editor buffers or modify files.',
+      inputSchema: readSceneInputSchema,
+      outputSchema: readSceneOutputSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (input) => readScene(input, discoveryOptions),
   );
 
   return server;
