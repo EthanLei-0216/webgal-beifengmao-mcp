@@ -1,0 +1,104 @@
+{
+  "retrieved_on": "2026-11-29",
+  "source_commits": {
+    "modelcontextprotocol": "1f91d4918d3ac1bcba1ecfa06832c2ef1429994c",
+    "typescript-sdk": "5ee54ee30ddc00a914a3d981880f87fdce0e6246"
+  },
+  "files": [
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/LICENSE",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/LICENSE",
+      "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/docs/2026-07-28/develop/build-server.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/docs/2026-07-28/develop/build-server.mdx",
+      "sha256": "7c6b887194820ed6a47699bff0bd73c3d20d67fe05599b8fa5d4c8501ada4755"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/docs/2026-07-28/develop/build-with-agent-skills.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/docs/2026-07-28/develop/build-with-agent-skills.mdx",
+      "sha256": "a04b24bd61146555336e8860510397d558820de6fae3664c1c38ba5e74ace72f"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/index.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/index.mdx",
+      "sha256": "4264ce1bd5108dcf1d1622d03732f2e0ee3089e1ab59f15f7043a029a03d095b"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/architecture/index.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/architecture/index.mdx",
+      "sha256": "268fad5b64f08ff6f13e4fc59b91ec80a0448c9c2d04ef6a2e4834f4450ffeb8"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/basic/index.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/basic/index.mdx",
+      "sha256": "e1f3123004ee075a4fc835277ea1ba24442eb953ee89977ff6e4273c517ba0c2"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/basic/transports/stdio.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/basic/transports/stdio.mdx",
+      "sha256": "509ebc25847d629f61ee4e2c2264252e804978f88ea29697b66f469e5e19e5fc"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/server/index.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/server/index.mdx",
+      "sha256": "9c34c72960816e613caa449a2e716233e815196321011742f5cbc9b620539bef"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/server/discover.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/server/discover.mdx",
+      "sha256": "3fe1f5b5f1528014216b1e49cc3363b3c689c36bcb80a6957ddca6a04cea409c"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/server/tools.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/server/tools.mdx",
+      "sha256": "ca28866c854b8551366bfd0a13c28f6c4e12b5ecde7eb08e019f4b6e2a3fb19d"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/server/resources.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/server/resources.mdx",
+      "sha256": "0267e4bae94e8416a6dcac5104eefca547f5d32fe1963a828326efdcf66bdcb0"
+    },
+    {
+      "local": "docs/reference/mcp-official/modelcontextprotocol/docs/specification/2026-07-28/server/prompts.mdx",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1f91d4918d3ac1bcba1ecfa06832c2ef1429994c/docs/specification/2026-07-28/server/prompts.mdx",
+      "sha256": "7a09296d3483ccd717128cc1aa1ad55f100bea0850dfeae3341b5975e99e9160"
+    },
+    {
+      "local": "docs/reference/mcp-official/typescript-sdk/LICENSE",
+      "source": "https://github.com/modelcontextprotocol/typescript-sdk/blob/5ee54ee30ddc00a914a3d981880f87fdce0e6246/LICENSE",
+      "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+    },
+    {
+      "local": "docs/reference/mcp-official/typescript-sdk/docs/get-started/first-server.md",
+      "source": "https://github.com/modelcontextprotocol/typescript-sdk/blob/5ee54ee30ddc00a914a3d981880f87fdce0e6246/docs/get-started/first-server.md",
+      "sha256": "0cbf6128e87cb18b4f2eb2bb759435bf9d32ef02098e8f842f66095df9dacaf4"
+    },
+    {
+      "local": "docs/reference/mcp-official/typescript-sdk/docs/serving/stdio.md",
+      "source": "https://github.com/modelcontextprotocol/typescript-sdk/blob/5ee54ee30ddc00a914a3d981880f87fdce0e6246/docs/serving/stdio.md",
+      "sha256": "79b64f8c0fb0e18081ea18a8ce1c8a4f859dbbc22519def35de6c39d28d3e602"
+    },
+    {
+      "local": "docs/reference/mcp-official/typescript-sdk/docs/testing.md",
+      "source": "https://github.com/modelcontextprotocol/typescript-sdk/blob/5ee54ee30ddc00a914a3d981880f87fdce0e6246/docs/testing.md",
+      "sha256": "401d467187fb0f9adf8766a4e0038ba7e236c2b39c0d704d4291fdd7250ced25"
+    },
+    {
+      "local": "docs/reference/mcp-official/typescript-sdk/docs/servers/tools.md",
+      "source": "https://github.com/modelcontextprotocol/typescript-sdk/blob/5ee54ee30ddc00a914a3d981880f87fdce0e6246/docs/servers/tools.md",
+      "sha256": "964e42bebdb04535f5813c4ea04bc022b42a46bcb0b9b9e26ca41d44eb8abb00"
+    },
+    {
+      "local": "docs/reference/mcp-official/typescript-sdk/docs/servers/resources.md",
+      "source": "https://github.com/modelcontextprotocol/typescript-sdk/blob/5ee54ee30ddc00a914a3d981880f87fdce0e6246/docs/servers/resources.md",
+      "sha256": "5b8e88e2d66a5240fdd6747951bb57ca2f41326bab7a603bbb3f9b5a972510ac"
+    },
+    {
+      "local": "docs/reference/mcp-official/typescript-sdk/docs/servers/prompts.md",
+      "source": "https://github.com/modelcontextprotocol/typescript-sdk/blob/5ee54ee30ddc00a914a3d981880f87fdce0e6246/docs/servers/prompts.md",
+      "sha256": "51df21afdb0ecf4745f3374cb79cf131bff79d642537052274ca5555a3886481"
+    }
+  ]
+}
