@@ -15,6 +15,8 @@ import {
 import { listSharedLibraries, listSharedLibrariesInputSchema, listSharedLibrariesOutputSchema, resolveSharedAsset, resolveSharedAssetInputSchema, resolveSharedAssetOutputSchema } from './tools/shared-assets.js';
 import { inspectModel, inspectModelInputSchema, inspectModelOutputSchema } from './tools/model-inspection.js';
 import { readLocalPresets, readLocalPresetsInputSchema, readLocalPresetsOutputSchema } from './tools/local-presets.js';
+import { validateScript, validateScriptInputSchema, validateScriptOutputSchema, inspectScriptState, inspectScriptStateInputSchema, inspectScriptStateOutputSchema } from './tools/script-validation.js';
+import { checkAssetDependencies, checkAssetDependenciesInputSchema, checkAssetDependenciesOutputSchema } from './tools/asset-dependencies.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -120,6 +122,16 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('read_local_presets', { description: 'Read static mappings, bundled presets, templates, and project animation metadata from authorized local files.',
     inputSchema: readLocalPresetsInputSchema, outputSchema: readLocalPresetsOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => readLocalPresets(input, discoveryOptions));
+
+  server.registerTool('validate_script', { description: 'Statically validate saved or inline WebGAL syntax, control flow, and engine compatibility with paged diagnostics. Does not check disk assets or edit files.',
+    inputSchema: validateScriptInputSchema, outputSchema: validateScriptOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => validateScript(input, discoveryOptions));
+  server.registerTool('inspect_script_state', { description: 'Inspect saved statements, static stage state, WebVideo+ issues, and optional authoring markers. Does not perform full syntax or asset checks or edit files.',
+    inputSchema: inspectScriptStateInputSchema, outputSchema: inspectScriptStateOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => inspectScriptState(input, discoveryOptions));
+  server.registerTool('check_asset_dependencies', { description: 'Check saved scene asset and static scene-chain references against local authorized files and bounded model cores. Does not access network or edit files.',
+    inputSchema: checkAssetDependenciesInputSchema, outputSchema: checkAssetDependenciesOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => checkAssetDependencies(input, discoveryOptions));
 
   return server;
 }

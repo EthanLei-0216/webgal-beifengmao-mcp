@@ -137,6 +137,20 @@ function engineFromDescriptor(descriptor?: Record<string, unknown>): Engine {
     webgalVersion: cleanString(descriptor!, 'webgalVersion'), type: cleanString(descriptor!, 'type') };
 }
 
+export async function detectProjectEngine(projectDir: string): Promise<{ family: Engine['family']; id?: string; version?: string; webgalVersion?: string }> {
+  let descriptor: Record<string, unknown> | undefined;
+  try { descriptor = object(JSON.parse((await readProjectFile(projectDir, 'webgal-engine.json')).replace(/^\uFEFF/, ''))); } catch { /* Optional descriptor. */ }
+  let detected = engineFromDescriptor(descriptor);
+  if (detected.family === 'unknown') {
+    try {
+      const external = object(JSON.parse((await readProjectFile(projectDir, '.webvideo-engine.json')).replace(/^\uFEFF/, '')));
+      detected = engineFromDescriptor(external);
+    } catch { /* Optional external engine marker. */ }
+  }
+  return { family: detected.family, ...(detected.id ? { id: detected.id } : {}),
+    ...(detected.version ? { version: detected.version } : {}), ...(detected.webgalVersion ? { webgalVersion: detected.webgalVersion } : {}) };
+}
+
 function variantFor(found: Markers): z.output<typeof variant> {
   if (found.hasExternalEngineMarker) return 'external_engine';
   return found.hasEngineDescriptor && found.hasIndexHtml ? 'self_contained' : 'template_dependent';

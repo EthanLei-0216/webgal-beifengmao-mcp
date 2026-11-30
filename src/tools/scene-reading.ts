@@ -131,6 +131,25 @@ function lineEnding(text: string): 'crlf' | 'lf' | 'mixed' | 'none' {
   return 'mixed';
 }
 
+export async function readSavedSceneFile(sceneDir: string, scenePath: string) {
+  if (path.posix.extname(posix(scenePath)).toLowerCase() !== '.txt') throw new Error('INVALID_SCENE_PATH');
+  let file: string;
+  try { file = await resolveToolInputPath(sceneDir, scenePath, { expectedType: 'file' }); }
+  catch { throw new Error('SCENE_NOT_FOUND'); }
+  let raw: Buffer;
+  try {
+    const info = await stat(file);
+    if (info.size > MAX_SCENE_BYTES) throw new Error('FILE_TOO_LARGE');
+    raw = await readFile(file);
+    if (raw.length > MAX_SCENE_BYTES) throw new Error('FILE_TOO_LARGE');
+  } catch (error) { if ((error as Error).message === 'FILE_TOO_LARGE') throw error; throw new Error('SCENE_UNREADABLE'); }
+  const sha256 = createHash('sha256').update(raw).digest('hex');
+  const hasBom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
+  const fullText = raw.subarray(hasBom ? 3 : 0).toString('utf8');
+  return { fullText, sha256, hasBom, lineEnding: lineEnding(fullText), sizeBytes: raw.length, lines: splitLines(fullText),
+    scenePath: relativeScenePath(scenePath), projectRelativePath: projectRelativePath(relativeScenePath(scenePath)) };
+}
+
 function utf8Prefix(text: string, budget: number): string {
   let used = 0;
   let result = '';
@@ -147,23 +166,10 @@ export async function readScene(input: z.output<typeof readSceneInputSchema>, op
   const context = await sceneProjectContext(input.projectId, options);
   if (context.error) return context.error;
   if (!context.sceneDir) return businessError('SCENE_NOT_FOUND', 'Scene directory does not exist');
-  if (path.posix.extname(posix(input.scenePath)).toLowerCase() !== '.txt') {
-    return businessError('INVALID_SCENE_PATH', 'Scene path must name a .txt file');
-  }
-  let file: string;
-  try { file = await resolveToolInputPath(context.sceneDir, input.scenePath, { expectedType: 'file' }); }
-  catch { return businessError('SCENE_NOT_FOUND', 'Scene does not exist or is not authorized'); }
-  let raw: Buffer;
-  try {
-    const info = await stat(file);
-    if (info.size > MAX_SCENE_BYTES) return businessError('FILE_TOO_LARGE', 'Scene file exceeds the 8 MiB read limit');
-    raw = await readFile(file);
-    if (raw.length > MAX_SCENE_BYTES) return businessError('FILE_TOO_LARGE', 'Scene file exceeds the 8 MiB read limit');
-  } catch { return businessError('SCENE_UNREADABLE', 'Scene file cannot be read'); }
-  const sha256 = createHash('sha256').update(raw).digest('hex');
-  const hasBom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
-  const fullText = raw.subarray(hasBom ? 3 : 0).toString('utf8');
-  const lines = splitLines(fullText);
+  let saved: Awaited<ReturnType<typeof readSavedSceneFile>>;
+  try { saved = await readSavedSceneFile(context.sceneDir, input.scenePath); }
+  catch (error) { const code = (error as Error).message; return businessError(code, code === 'INVALID_SCENE_PATH' ? 'Scene path must name a .txt file' : code === 'FILE_TOO_LARGE' ? 'Scene file exceeds the 8 MiB read limit' : code === 'SCENE_UNREADABLE' ? 'Scene file cannot be read' : 'Scene does not exist or is not authorized'); }
+  const { lines, sha256, hasBom, lineEnding: ending } = saved;
   const totalLines = lines.length;
   const first = input.startLine - 1;
   let text = '';
@@ -189,9 +195,9 @@ export async function readScene(input: z.output<typeof readSceneInputSchema>, op
   const truncated = partialLine || (totalLines > 0 && (input.startLine > 1 || endLine < totalLines));
   const hasMore = partialLine || (endLine > 0 && endLine < totalLines);
   return structuredResult(readSceneOutputSchema, {
-    projectId: input.projectId, scenePath: relativeScenePath(input.scenePath),
-    projectRelativePath: projectRelativePath(relativeScenePath(input.scenePath)), sha256, sizeBytes: raw.length,
-    hasBom, lineEnding: lineEnding(fullText), totalLines, startLine: input.startLine, endLine, returnedLines,
+    projectId: input.projectId, scenePath: saved.scenePath,
+    projectRelativePath: saved.projectRelativePath, sha256, sizeBytes: saved.sizeBytes,
+    hasBom, lineEnding: ending, totalLines, startLine: input.startLine, endLine, returnedLines,
     truncated, hasMore, ...(!partialLine && endLine < totalLines && endLine > 0 ? { nextStartLine: endLine + 1 } : {}),
     canUseAsFullWriteBaseline: !truncated, text,
   });

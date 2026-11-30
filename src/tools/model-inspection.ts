@@ -245,3 +245,75 @@ export async function inspectModel(input: z.output<typeof inspectModelInputSchem
     return businessError('INVALID_MODEL_FILE', 'Model definition is invalid or unreadable');
   }
 }
+
+export type DependencyModelResult =
+  | { ok: true; format: ModelData['format']; motionKeys: Set<string>; expressionNames: Set<string>; motionsEnumerated: boolean; expressionsEnumerated: boolean; missingCoreFiles: string[]; checkTruncated: boolean }
+  | { ok: false; kind: 'missing' | 'invalid_model' | 'unsafe_model_dependency' | 'unauthorized_shared_library' | 'offline_http_reference' | 'external_url'; message: string };
+
+/** Shared bounded checker for script asset inspection. Does not expose disk paths. */
+export async function inspectModelForDependencyCheck(projectDir: string, projectId: string, modelPath: string,
+  remainingFileChecks: { value: number }, options: DiscoveryOptions = {}): Promise<DependencyModelResult> {
+  const urlError = referenceError(modelPath);
+  if (urlError) return { ok: false, kind: /^https?:\/\/(?:127\.0\.0\.1|localhost)/i.test(modelPath) ? 'offline_http_reference' : 'external_url', message: 'Model URL is unavailable offline' };
+  let entry: string, boundary = projectDir;
+  if (modelPath.startsWith('__shared/')) {
+    const result = await resolveSharedReference(modelPath, projectId, 'figure', options);
+    if (isSharedError(result)) return { ok: false, kind: JSON.parse(result.content[0]!.text).errorCode === 'SHARED_LIBRARY_UNAUTHORIZED' ? 'unauthorized_shared_library' : 'unsafe_model_dependency', message: 'Shared model cannot be resolved safely' };
+    if (!result.file) return { ok: false, kind: 'missing', message: 'Model definition is missing' };
+    entry = result.file; boundary = result.boundaryRoot;
+  } else {
+    try { entry = await resolveToolInputPath(projectDir, `game/figure/${modelPath}`, { expectedType: 'file' }); }
+    catch (error) { return { ok: false, kind: /does not exist|Expected a regular file/.test(String(error)) ? 'missing' : 'unsafe_model_dependency', message: 'Model definition cannot be resolved safely' }; }
+  }
+  const motionKeys = new Set<string>(), expressionNames = new Set<string>(), missingCoreFiles: string[] = [];
+  const visited = new Set<string>();
+  let format: ModelData['format'] = 'mygo_aggregate', checkTruncated = false, aggregate = false;
+  const visit = async (file: string, depth: number): Promise<void> => {
+    if (depth > 16 || visited.size >= 200) { checkTruncated = true; return; }
+    const key = pathKey(file);
+    if (visited.has(key)) return;
+    visited.add(key);
+    const info = await stat(file);
+    if (info.size > MAX_BYTES) throw new Error('invalid_model');
+    const raw = await readFile(file);
+    if (raw.length > MAX_BYTES) throw new Error('invalid_model');
+    let data: ModelData;
+    try { data = parseModel(raw.toString('utf8'), path.extname(file).toLowerCase()); } catch { throw new Error('invalid_model'); }
+    if (depth === 0) format = data.format;
+    if (data.format === 'mygo_aggregate') aggregate = true;
+    for (const item of data.motions) motionKeys.add(item.key);
+    for (const item of data.expressions) expressionNames.add(item.name);
+    for (const rawRef of data.coreRefs) {
+      if (remainingFileChecks.value <= 0) { checkTruncated = true; continue; }
+      const cleaned = cleanReference(rawRef);
+      if (cleaned.external) throw new Error('unsafe_model_dependency');
+      if (!cleaned.value) continue;
+      remainingFileChecks.value--;
+      try { await resolveInternalReferencePath(boundary, file, cleaned.value, { expectedType: 'file' }); }
+      catch (error) {
+        if (/does not exist|Expected a regular file/.test(String(error))) missingCoreFiles.push(rawRef);
+        else throw new Error('unsafe_model_dependency');
+      }
+    }
+    for (const rawRef of data.aggregate) {
+      if (remainingFileChecks.value <= 0) { checkTruncated = true; continue; }
+      const cleaned = cleanReference(rawRef);
+      if (cleaned.external) throw new Error('unsafe_model_dependency');
+      if (!cleaned.value) continue;
+      remainingFileChecks.value--;
+      const relative = cleaned.value.startsWith('game/') ? path.relative(path.dirname(file), path.resolve(boundary, cleaned.value)) : cleaned.value;
+      try { await visit(await resolveInternalReferencePath(boundary, file, relative, { expectedType: 'file' }), depth + 1); }
+      catch (error) {
+        if (/does not exist|Expected a regular file/.test(String(error))) missingCoreFiles.push(rawRef);
+        else throw error;
+      }
+    }
+  };
+  try { await visit(entry, 0); }
+  catch (error) {
+    const kind = String(error).includes('unsafe_model_dependency') || String(error).includes('Unsafe dependency') ? 'unsafe_model_dependency' : 'invalid_model';
+    return { ok: false, kind, message: kind === 'invalid_model' ? 'Model definition is invalid' : 'Model dependency is unsafe' };
+  }
+  return { ok: true, format, motionKeys, expressionNames, motionsEnumerated: !aggregate && !checkTruncated,
+    expressionsEnumerated: !aggregate && !checkTruncated, missingCoreFiles, checkTruncated };
+}
