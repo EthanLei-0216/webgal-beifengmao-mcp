@@ -182,6 +182,10 @@ const installReadAllowlist = new Set([
   'webvideo-plus.json',
   'video-export/product.json',
   'public/assets/video-export-service.json',
+  'WebVideoData/service-state.json',
+  'WebVideoData/runtime-session.json',
+  'video-export-data/instance/service-state.json',
+  'video-export-data/instance/runtime-session.json',
   'WebVideoData/user-data/character-map/characters.json',
   'WebVideoData/user-data/anogo-actions/actions.json',
   'WebVideoData/user-data/shared-assets.json',
@@ -297,3 +301,5 @@ export function createPathAuthorizer(state: ConfigState) {
     },
   };
 }
+
+export * from './local-http.js';
