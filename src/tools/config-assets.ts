@@ -3,6 +3,7 @@ import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import * as z from 'zod/v4';
 import { resolveToolInputPath } from '../security/index.js';
+import { parseConfigText } from '../webgal/config-editor.js';
 import { sceneProjectContext } from './project-context.js';
 import type { DiscoveryOptions } from './project-discovery.js';
 import { businessError, structuredResult } from './results.js';
@@ -47,13 +48,6 @@ export const listAssetsOutputSchema = z.object({
   entries: z.array(assetEntrySchema),
 });
 
-function linesOf(text: string): string[] {
-  if (!text) return [];
-  const lines = text.split(/\r\n|\r|\n/);
-  if (/(?:\r\n|\r|\n)$/.test(text)) lines.pop();
-  return lines;
-}
-
 function lineEnding(text: string): 'crlf' | 'lf' | 'mixed' | 'none' {
   const crlf = (text.match(/\r\n/g) ?? []).length;
   const lf = (text.match(/(?<!\r)\n/g) ?? []).length;
@@ -82,32 +76,11 @@ export async function readConfig(input: z.output<typeof readConfigInputSchema>, 
   const hasBom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
   const rawText = raw.toString('utf8');
   const parsedText = hasBom ? rawText.slice(1) : rawText;
-  const lines = linesOf(parsedText);
-  const entries: z.output<typeof configEntrySchema>[] = [];
-  const unparsedLines: z.output<typeof unparsedLineSchema>[] = [];
-  const warnings: string[] = [];
-  const values: Record<string, string> = Object.create(null) as Record<string, string>;
-  let commentLineCount = 0;
-  for (const [index, text] of lines.entries()) {
-    const trimmed = text.trim();
-    if (!trimmed) continue;
-    if (trimmed.startsWith(';')) { commentLineCount++; continue; }
-    const match = text.match(/^\s*([^:;]+?)\s*:\s*(.*?)\s*;.*$/);
-    const key = match?.[1]?.trim();
-    if (!match || !key) {
-      unparsedLines.push({ line: index + 1, text });
-      warnings.push(`Line ${index + 1} could not be parsed`);
-      continue;
-    }
-    const value = match[2]!.trim();
-    if (Object.hasOwn(values, key)) warnings.push(`Duplicate key at line ${index + 1}; later value used`);
-    entries.push({ line: index + 1, key, value });
-    values[key] = value;
-  }
+  const { totalLines, commentLineCount, entries, values, unparsedLines, warnings } = parseConfigText(parsedText);
   return structuredResult(readConfigOutputSchema, {
     projectId: input.projectId, projectRelativePath: 'game/config.txt',
     sha256: createHash('sha256').update(raw).digest('hex'), sizeBytes: raw.length, hasBom,
-    lineEnding: lineEnding(parsedText), totalLines: lines.length, commentLineCount, entries, values,
+    lineEnding: lineEnding(parsedText), totalLines, commentLineCount, entries, values,
     unparsedLines, warnings, ...(input.includeRaw ? { rawText } : {}),
   });
 }

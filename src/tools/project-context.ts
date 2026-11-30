@@ -4,8 +4,8 @@ import { businessError } from './results.js';
 import type { DiscoveryOptions } from './project-discovery.js';
 
 type SceneProjectContext =
-  | { error: ReturnType<typeof businessError>; projectDir?: never; sceneDir?: never }
-  | { error?: never; projectDir: string; sceneDir?: string };
+  | { error: ReturnType<typeof businessError>; projectDir?: never; sceneDir?: never; state?: never; identity?: never }
+  | { error?: never; projectDir: string; sceneDir?: string; state: ConfigState; identity: ReturnType<typeof parseProjectId> };
 
 export async function sceneProjectContext(projectId: string, options: DiscoveryOptions): Promise<SceneProjectContext> {
   let state: ConfigState;
@@ -33,5 +33,5 @@ export async function sceneProjectContext(projectId: string, options: DiscoveryO
   if (!hasConfig && !sceneDir) {
     return { error: businessError('PROJECT_NOT_FOUND', 'Directory is not a WebGAL project') } as const;
   }
-  return { projectDir, sceneDir } as const;
+  return { projectDir, sceneDir, state, identity } as const;
 }

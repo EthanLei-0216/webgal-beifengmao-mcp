@@ -20,7 +20,7 @@ const targetRef = z.union([
   }).describe('Stable statement anchor') }),
 ]);
 const argValue = z.union([z.string(), z.number().finite(), z.boolean(), z.null()]);
-const edits = z.discriminatedUnion('op', [
+export const sceneEditSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('insert'), target: targetRef.optional().describe('Target statement for before/after; omit for start/end'), position: z.enum(['before', 'after', 'start', 'end']).describe('Insertion position relative to target or scene bounds'), text: z.string().min(1).describe('Nonempty WebGAL statement text to insert') }),
   z.strictObject({ op: z.literal('replace_statement'), target: targetRef.describe('Statement to replace'), text: z.string().min(1).describe('Nonempty replacement WebGAL script text') }),
   z.strictObject({ op: z.literal('delete_statement'), target: targetRef.describe('Statement to delete') }),
@@ -36,7 +36,7 @@ const common = {
   offset: z.number().int().min(0).default(0).describe('Zero-based hunk offset'),
   limit: z.number().int().min(1).max(200).default(50).describe('Maximum hunks to return, from 1 to 200'),
 };
-export const planScenePatchInputSchema = z.strictObject({ ...common, edits: z.array(edits).min(1).max(50).describe('Ordered list of 1 to 50 non-overlapping local edit operations') });
+export const planScenePatchInputSchema = z.strictObject({ ...common, edits: z.array(sceneEditSchema).min(1).max(50).describe('Ordered list of 1 to 50 non-overlapping local edit operations') });
 const selection = {
   statementIds: z.array(z.string().regex(/^\d+:\d+$/)).optional().describe('Optional statement IDs to limit this batch rule to'),
   startLine: z.number().int().min(1).optional().describe('Optional 1-based first line of selection window'),
@@ -63,12 +63,12 @@ export const planBatchEditInputSchema = z.strictObject({ ...common, operation: o
 const anchor = z.object({ startLine: z.number().int(), endLine: z.number().int(), text: z.string(), previous: z.string(), next: z.string() });
 const hunk = z.object({ hunkIndex: z.number().int(), startLineBefore: z.number().int(), endLineBefore: z.number().int(), startLineAfter: z.number().int(), endLineAfter: z.number().int(), beforeText: z.string(), afterText: z.string(), anchor, summary: z.string() });
 const diagnostic = z.object({ severity: z.enum(['error', 'warning', 'info']), code: z.string(), startLine: z.number().int(), endLine: z.number().int(), command: z.string().optional(), message: z.string(), detail: z.string().optional() });
-const validation = z.object({ valid: z.boolean(), errorCount: z.number().int(), warningCount: z.number().int(), newErrorCount: z.number().int(), newWarningCount: z.number().int(), diagnosticsTruncated: z.boolean(), diagnostics: z.array(diagnostic) });
+export const postValidationSchema = z.object({ valid: z.boolean(), errorCount: z.number().int(), warningCount: z.number().int(), newErrorCount: z.number().int(), newWarningCount: z.number().int(), diagnosticsTruncated: z.boolean(), diagnostics: z.array(diagnostic) });
 export const planScenePatchOutputSchema = z.object({
   projectId: z.string(), scenePath: z.string(), projectRelativePath: z.string(), baseSha256: z.string(), hasBom: z.boolean(), lineEnding: z.enum(['crlf', 'lf', 'mixed', 'none']),
   changed: z.boolean(), changeCount: z.number().int(), totalLinesBefore: z.number().int(), totalLinesAfter: z.number().int(), affectedScenes: z.array(z.string()),
   hunksTotal: z.number().int(), offset: z.number().int(), limit: z.number().int(), truncated: z.boolean(), nextOffset: z.number().int().optional(), hunks: z.array(hunk),
-  unifiedDiff: z.string(), diffTruncated: z.boolean(), proposedText: z.string().optional(), proposedTextTruncated: z.boolean().optional(), postValidation: validation,
+  unifiedDiff: z.string(), diffTruncated: z.boolean(), proposedText: z.string().optional(), proposedTextTruncated: z.boolean().optional(), postValidation: postValidationSchema,
   warnings: z.array(z.string()), analysisScope: z.object({ sourceMode: z.literal('saved_scene'), runtimeVerified: z.literal(false), engineFamily, parserProfile: z.literal('webgal_4.6.4_beifeng_1.1'), limitations: z.array(z.string()) }),
 });
 export const planBatchEditOutputSchema = planScenePatchOutputSchema.extend({ operationType: z.enum(['id_completion', 'auto_exit', 'expression_prep', 'batch_next', 'filter_change']),
@@ -94,7 +94,7 @@ async function sourceFor(input: CommonInput, options: DiscoveryOptions) {
     return { error: businessError(['INVALID_SCENE_PATH', 'SCENE_NOT_FOUND', 'FILE_TOO_LARGE'].includes(code) ? code : 'SCENE_UNREADABLE', 'Saved scene cannot be read safely') } as const;
   }
 }
-function diffDiagnostics(beforeList: z.output<typeof diagnostic>[], afterList: z.output<typeof diagnostic>[]) {
+export function diffDiagnostics(beforeList: z.output<typeof diagnostic>[], afterList: z.output<typeof diagnostic>[]) {
   const counts = new Map<string, number>();
   const keyOf = (d: z.output<typeof diagnostic>) => `${d.severity}\0${d.code}\0${d.command ?? ''}\0${d.message}`;
   for (const d of beforeList) counts.set(keyOf(d), (counts.get(keyOf(d)) ?? 0) + 1);

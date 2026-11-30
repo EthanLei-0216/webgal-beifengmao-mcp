@@ -79,6 +79,24 @@ async function checkCandidate(candidate: string, roots: readonly string[], optio
     resolvedRoots.some((root) => within(root, candidate)) || realRoots.some((root) => within(root, candidate));
   if (!inLogicalBoundary) throw new PathSecurityError('Path is outside the authorized boundary');
 
+  if (options.rejectSymlinkTarget) {
+    const rootIndex = resolvedRoots.findIndex((root) => within(root, candidate));
+    const index = rootIndex >= 0 ? rootIndex : realRoots.findIndex((root) => within(root, candidate));
+    const base = rootIndex >= 0 ? resolvedRoots[index]! : realRoots[index]!;
+    const segments = path.relative(base, candidate).split(path.sep).filter(Boolean);
+    let current = realRoots[index]!;
+    for (const segment of segments) {
+      current = path.join(current, segment);
+      try {
+        if ((await ops.lstat(current)).isSymbolicLink()) throw new PathSecurityError('Cannot write through a symbolic link or junction');
+      } catch (error) {
+        if (error instanceof PathSecurityError) throw error;
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
+        throw new PathSecurityError('Path cannot be inspected');
+      }
+    }
+  }
+
   let ancestor = candidate;
   let ancestorStat: Awaited<ReturnType<typeof lstat>> | undefined;
   while (!ancestorStat) {

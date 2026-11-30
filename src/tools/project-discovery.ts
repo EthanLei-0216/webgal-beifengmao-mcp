@@ -62,7 +62,8 @@ export const getProjectVersionInputSchema = z.strictObject({
   projectId: z.string().min(1).describe('Stable project ID returned by list_projects'),
 });
 
-export type DiscoveryOptions = { configPath?: string; repoRoot?: string; env?: NodeJS.ProcessEnv; configState?: ConfigState };
+export type DiscoveryOptions = { configPath?: string; repoRoot?: string; env?: NodeJS.ProcessEnv; configState?: ConfigState;
+  localHttp?: Pick<import('../security/index.js').LocalHttpClientOptions, 'fetchImpl' | 'timeoutMs' | 'fileOps'> };
 type Engine = z.output<typeof engineSchema>;
 type Markers = z.output<typeof markersSchema>;
 type ProjectSummary = z.output<typeof summarySchema>;

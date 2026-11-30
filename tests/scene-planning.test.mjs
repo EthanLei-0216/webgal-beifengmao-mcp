@@ -35,13 +35,13 @@ async function fixture(t, text = 'Alice:hello\n') {
 }
 const target = (statementId) => ({ statementId });
 
-test('stdio exposes 18 read-only schemas with descriptions, analysisScope, and no extra hash fields', async (t) => {
+test('stdio exposes 24 schemas with read-only planning descriptions, analysisScope, and no extra hash fields', async (t) => {
   const f = await fixture(t, 'changeBg:room.png;\nAlice:hello;\n');
   const client = new Client({ name: 'plan-test', version: '1.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(repo, 'dist', 'index.js')], cwd: repo, env: { ...process.env, WEBGAL_MCP_CONFIG: f.configPath } }));
   try {
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 18);
+    assert.equal(listed.tools.length, 24);
     for (const name of ['plan_scene_patch', 'plan_batch_edit', 'read_cached_timing']) {
       const tool = listed.tools.find((row) => row.name === name);
       assert.ok(tool);

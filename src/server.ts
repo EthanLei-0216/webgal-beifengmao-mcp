@@ -19,6 +19,12 @@ import { validateScript, validateScriptInputSchema, validateScriptOutputSchema, 
 import { checkAssetDependencies, checkAssetDependenciesInputSchema, checkAssetDependenciesOutputSchema } from './tools/asset-dependencies.js';
 import { planScenePatch, planScenePatchInputSchema, planScenePatchOutputSchema, planBatchEdit, planBatchEditInputSchema, planBatchEditOutputSchema } from './tools/scene-planning.js';
 import { readCachedTiming, readCachedTimingInputSchema, readCachedTimingOutputSchema } from './tools/cached-timing.js';
+import { commitScenePatch, commitScenePatchInputSchema, commitScenePatchOutputSchema,
+  createScene, createSceneInputSchema, createSceneOutputSchema,
+  updateConfig, updateConfigInputSchema, updateConfigOutputSchema } from './tools/scene-writing.js';
+import { listBackups, listBackupsInputSchema, listBackupsOutputSchema,
+  previewRestoreDiff, previewRestoreDiffInputSchema, previewRestoreDiffOutputSchema,
+  restoreBackup, restoreBackupInputSchema, restoreBackupOutputSchema } from './tools/backups.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -144,6 +150,25 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('read_cached_timing', { description: 'Read saved timing cache and compare it with the saved script; optionally include a static text and wait estimate. Does not start timing analysis or edit files.',
     inputSchema: readCachedTimingInputSchema, outputSchema: readCachedTimingOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => readCachedTiming(input, discoveryOptions));
+
+  server.registerTool('commit_scene_patch', { description: 'Commit planned edits or a complete replacement to one saved scene after offline, SHA-256, and static validation checks; create a backup and verify disk bytes. Does not read unsaved editor buffers.',
+    inputSchema: commitScenePatchInputSchema, outputSchema: commitScenePatchOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => commitScenePatch(input, discoveryOptions));
+  server.registerTool('create_scene', { description: 'Create one new saved scene exclusively after offline and static validation checks; verify disk bytes. Does not overwrite existing files or create a backup.',
+    inputSchema: createSceneInputSchema, outputSchema: createSceneOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => createScene(input, discoveryOptions));
+  server.registerTool('update_config', { description: 'Update selected saved config keys after offline and SHA-256 checks; preserve formatting, create a backup, and verify disk bytes. Does not change unsaved editor settings.',
+    inputSchema: updateConfigInputSchema, outputSchema: updateConfigOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => updateConfig(input, discoveryOptions));
+  server.registerTool('list_backups', { description: 'List paged WebVideo+ single-file backup metadata, including native and MCP backups. Does not include backup text or modify files.',
+    inputSchema: listBackupsInputSchema, outputSchema: listBackupsOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => listBackups(input, discoveryOptions));
+  server.registerTool('preview_restore_diff', { description: 'Preview a saved backup against the current disk file with paged line differences and static diagnostics. Does not restore or modify files.',
+    inputSchema: previewRestoreDiffInputSchema, outputSchema: previewRestoreDiffOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => previewRestoreDiff(input, discoveryOptions));
+  server.registerTool('restore_backup', { description: 'Restore one scene or config backup after offline and current SHA-256 checks; snapshot the current file before replacement. Does not restore multi-file backup kinds.',
+    inputSchema: restoreBackupInputSchema, outputSchema: restoreBackupOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => restoreBackup(input, discoveryOptions));
 
   return server;
 }
