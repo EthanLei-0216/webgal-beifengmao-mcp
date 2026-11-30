@@ -1,6 +1,6 @@
 # WebGAL 北风猫整合版 MCP Server
 
-这是独立于 WebGAL 安装目录的本地 MCP Server。目前只提供 `ping` 和 `echo` 两个基础设施测试工具，不读取或修改 WebGAL 文件，也不调用其 API。
+这是独立于 WebGAL 安装目录的本地 MCP Server。目前提供 18 个工具：2 个基础设施工具和 16 个只读业务工具，可在本地显式授权范围内读取已保存的 WebGAL 工程文件。现有工具不修改工程文件，也不触发运行中服务的写入或后台任务。
 
 ## 环境与安装
 
@@ -13,7 +13,7 @@ npm run typecheck
 npm test
 ```
 
-`npm test` 依次检查 `AGENTS.md` / `GEMINI.md` 同步、编译 TypeScript，并自动运行 `tests/` 下的 `*.test.mjs` 测试套件。当前基础设施集成测试通过真实 stdio 子进程验证 `ping` 与 `echo` 发现和调用、非法参数拒绝、stdout 协议纯净性以及 stdin 关闭后的正常退出。
+`npm test` 依次检查 `AGENTS.md` / `GEMINI.md` 同步、编译 TypeScript，并自动运行 `tests/` 下的 `*.test.mjs` 测试套件。测试覆盖真实 stdio 工具发现与调用、非法参数拒绝、路径与本机 HTTP 安全、业务工具结果，以及 stdout 协议纯净性和 stdin 关闭后的正常退出。
 
 ## 启动
 
@@ -32,10 +32,12 @@ npm start
 
 服务端会等待 MCP Client 从 stdin 发来协议消息，因此直接在终端运行时没有交互提示。启动日志写入 stderr；stdout 仅承载 MCP JSON-RPC 消息。
 
-| 工具 | 参数 | 返回 |
+| 类别 | 工具 | 当前能力 |
 |---|---|---|
-| `ping` | 无 | `pong` |
-| `echo` | 必填字符串 `text` | 原样返回 `text` |
+| 基础设施 | `ping`、`echo` | 连通性与原样回显验证 |
+| 工程与素材读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`read_config`、`list_assets`、`list_shared_libraries`、`resolve_shared_asset`、`inspect_model`、`read_local_presets` | 读取已保存的工程、场景、配置、素材、模型和静态预设 |
+| 剧本检查 | `validate_script`、`inspect_script_state`、`check_asset_dependencies` | 静态校验剧本、舞台状态和素材引用 |
+| 只读规划与缓存 | `plan_scene_patch`、`plan_batch_edit`、`read_cached_timing` | 生成内存中的修改计划，读取已保存的时间缓存 |
 
 ## 用 MCP Inspector 调试
 
