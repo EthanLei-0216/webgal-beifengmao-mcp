@@ -20,6 +20,7 @@ export const checkAssetDependenciesInputSchema = z.strictObject({
   maxScenes: z.number().int().min(1).max(64).default(32).describe('Maximum scenes in static chain'),
   includeConfigAssets: z.boolean().default(false).describe('Include saved title image, logo, and title BGM'),
   checkModelDetails: z.boolean().default(true).describe('Check bounded local model core files and motion or expression keys'),
+  modelIssuesOffset: z.number().int().min(0).default(0).describe('Zero-based offset for modelCheck.issues; each call returns up to 200 issues'),
   statusFilter: z.enum(['all', 'problems']).default('all').describe('Return all dependencies or only problematic statuses'), ...page,
 });
 const occurrence = z.object({ scenePath: z.string(), line: z.number().int(), command: z.string(), argKey: z.string().optional() });
@@ -33,7 +34,7 @@ export const checkAssetDependenciesOutputSchema = z.object({
     edges: z.array(z.object({ fromScene: z.string(), line: z.number().int(), command: z.enum(['changeScene', 'callScene', 'choose']), target: z.string(), kind: z.enum(['static_linear', 'conditional', 'subscene', 'choice_scene', 'dynamic_variable']) })) }),
   summary: z.object({ totalUniqueDependencies: z.number().int(), okCount: z.number().int(), missingCount: z.number().int(), unauthorizedSharedCount: z.number().int(), offlineHttpCount: z.number().int(), externalUrlCount: z.number().int(), dynamicVariableCount: z.number().int(), unsafePathCount: z.number().int(), animationTableUnregisteredCount: z.number().int() }),
   total: z.number().int(), offset: z.number().int(), limit: z.number().int(), truncated: z.boolean(), nextOffset: z.number().int().optional(), dependencies: z.array(dependency),
-  modelCheck: z.object({ enabled: z.boolean(), inspectedModelCount: z.number().int(), checkTruncated: z.boolean(), coreMissingModelCount: z.number().int(), invalidModelCount: z.number().int(), motionExpressionChecksTotal: z.number().int(), missingMotionCount: z.number().int(), missingExpressionCount: z.number().int(), uncheckedCount: z.number().int(), issues: z.array(modelIssue) }),
+  modelCheck: z.object({ enabled: z.boolean(), inspectedModelCount: z.number().int(), checkTruncated: z.boolean(), coreMissingModelCount: z.number().int(), invalidModelCount: z.number().int(), motionExpressionChecksTotal: z.number().int(), missingMotionCount: z.number().int(), missingExpressionCount: z.number().int(), uncheckedCount: z.number().int(), modelIssuesTotal: z.number().int(), modelIssuesTruncated: z.boolean(), nextModelIssuesOffset: z.number().int().optional(), issues: z.array(modelIssue) }),
   warnings: z.array(z.string()), analysisScope: z.object({ sourceMode: z.literal('saved_scene'), runtimeVerified: z.literal(false), engineFamily: z.enum(['mygo', 'webgal', 'lovelive', 'custom', 'unknown']), parserProfile: z.literal('webgal_4.6.4_beifeng_1.1'), limitations: z.array(z.string()) }),
 });
 const safe = (value: string): string => value.replace(/[A-Za-z]:[\\/][^\s"'<>]*|\\\\[^\s"'<>]*/g, '[absolute path omitted]');
@@ -239,11 +240,15 @@ export async function checkAssetDependencies(input: z.output<typeof checkAssetDe
   }
   const filtered = input.statusFilter === 'problems' ? all.filter((d) => !d.status.startsWith('ok_') || d.animationRegistered === false) : all;
   const selected = filtered.slice(input.offset, input.offset + input.limit), nextOffset = input.offset + selected.length;
+  const selectedModelIssues = modelIssues.slice(input.modelIssuesOffset, input.modelIssuesOffset + 200);
+  const nextModelIssuesOffset = input.modelIssuesOffset + selectedModelIssues.length;
+  const modelIssuesTruncated = nextModelIssuesOffset < modelIssues.length;
   return structuredResult(checkAssetDependenciesOutputSchema, { projectId: input.projectId, entryScene: entry, followSceneChain: input.followSceneChain,
     scannedScenes, sceneChain: { completed: stoppedReason === 'end_of_chain', stoppedReason, ...(stoppedAtScene ? { stoppedAtScene } : {}), ...(stoppedAtLine ? { stoppedAtLine } : {}), ...(cyclePath ? { cyclePath } : {}), edges },
     summary, total: filtered.length, offset: input.offset, limit: input.limit, truncated: nextOffset < filtered.length, ...(nextOffset < filtered.length ? { nextOffset } : {}), dependencies: selected,
     modelCheck: { enabled: input.checkModelDetails, inspectedModelCount: modelCache.size, checkTruncated, coreMissingModelCount, invalidModelCount,
-      motionExpressionChecksTotal, missingMotionCount, missingExpressionCount, uncheckedCount, issues: modelIssues.slice(0, 200) }, warnings,
+      motionExpressionChecksTotal, missingMotionCount, missingExpressionCount, uncheckedCount, modelIssuesTotal: modelIssues.length,
+      modelIssuesTruncated, ...(modelIssuesTruncated ? { nextModelIssuesOffset } : {}), issues: selectedModelIssues }, warnings,
     analysisScope: { sourceMode: 'saved_scene', runtimeVerified: false, engineFamily: family, parserProfile: 'webgal_4.6.4_beifeng_1.1',
       limitations: ['Offline saved files only; runtime rendering and editor buffers are unverified', 'Dynamic and conditional scene paths are not expanded'] } });
 }

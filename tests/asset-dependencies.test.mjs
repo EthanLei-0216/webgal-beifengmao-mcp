@@ -118,3 +118,27 @@ test('dynamic model keys and LoveLive 3D keys remain explicitly unchecked', asyn
   const love = value(await f.check()); assert.equal(love.analysisScope.engineFamily, 'lovelive');
   assert.equal(love.modelCheck.uncheckedCount, 4); assert.equal(love.modelCheck.issues.every((i) => i.kind === 'unchecked_lovelive_3d'), true);
 });
+
+test('model issues report truncation and continue independently of dependency pagination', async (t) => {
+  const f = await fixture(t);
+  await asset(f.project, 'figure', 'model.json', JSON.stringify({ FileReferences: { Moc: 'model.moc3', Textures: [], Motions: { Run: [] }, Expressions: [] } }));
+  await asset(f.project, 'figure', 'model.moc3');
+  await writeFile(path.join(f.scene, 'start.txt'), Array.from({ length: 205 }, (_, i) => `changeFigure:model.json -motion=Missing${i}`).join('\n'));
+
+  const first = value(await f.check({ limit: 1 }));
+  assert.equal(first.dependencies.length, 1);
+  assert.equal(first.modelCheck.modelIssuesTotal, 205);
+  assert.equal(first.modelCheck.issues.length, 200);
+  assert.equal(first.modelCheck.modelIssuesTruncated, true);
+  assert.equal(first.modelCheck.nextModelIssuesOffset, 200);
+  assert.equal(first.modelCheck.checkTruncated, false);
+
+  const second = value(await f.check({ offset: 1, limit: 1, modelIssuesOffset: first.modelCheck.nextModelIssuesOffset }));
+  assert.equal(second.dependencies.length, 0);
+  assert.equal(second.modelCheck.modelIssuesTotal, 205);
+  assert.equal(second.modelCheck.issues.length, 5);
+  assert.equal(second.modelCheck.issues[0].key, 'Missing200');
+  assert.equal(second.modelCheck.modelIssuesTruncated, false);
+  assert.equal(second.modelCheck.nextModelIssuesOffset, undefined);
+  assert.equal(second.modelCheck.checkTruncated, false);
+});
