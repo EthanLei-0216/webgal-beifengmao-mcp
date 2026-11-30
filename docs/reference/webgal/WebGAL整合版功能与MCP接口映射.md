@@ -227,6 +227,12 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 - `setCamera`、`setLighting`、`setHandheld`、`setWind`、`setTimelineMode` 属于 MyGO 3.2.1 北风猫二改运行时扩展，随包官方 WebGAL 4.6.4 不具备这些处理器。旧索引中的 `changeFigureDiff` 不在本版运行时命令表中，带冒号使用时会按原生回退规则解析为对白。上表保留其调查索引，仅供定位旧语句与兼容性警告。
 - `SceneParser` 先处理二改 `setCamera`/`setHandheld`/`setWind`/`setLighting` 多行 JSON 正文，再处理以 ASCII 空格起始的 `|`/`-` 续行和行尾反斜杠续行；JSON 配平须处理字符串转义，句段保留原始物理行跨度。一般语句按未转义分号区分行内注释，未知命令前缀回退为 `say`。阶段 4.1 的纯内存解析按此已定位行为实现，播放器画面和音频结果仍待 L3/L4 验证。
 
+### 阶段 3 本机 HTTP 服务与 `gamesRoot` 绑定实测补充（2026-11-30）
+
+- **服务发现与进程身份核验**：`WebGAL.Video.exe service`（kernel `0.6.71`）启动后在 `<terreDir>/public/assets/video-export-service.json` 写入 `baseUrl`（仅 `http://127.0.0.1:<动态端口>`，`[::1]` 返回 `ECONNREFUSED`）、48 位小写 hex `token`、`pid`、32 位小写 hex `serviceId` 与 `version`，同时在 `<stateDir>/service-state.json` 写入同 `serviceId`/`pid`/`port`；优雅停机（`POST /api/shutdown`）后两者均自动删除。`GET /health` 免鉴权返回 `ok`/`app: "webgal-video-exporter"`/`version`/`pid`/`serviceId`，客户端调用前须核对 `serviceId` 与 `pid` 一致以防陈旧文件或端口复用。
+- **鉴权与 `Origin` 规则**：`/api/*` 路由均校验精确 `Authorization: Bearer <token>`（缺/错返回 `401`）。`Origin` 缺省时服务端原生放行（`200`）；携带白名单 `Origin`（默认 `http://localhost:3003`、`http://127.0.0.1:3003`）时返回 CORS 头；携带非白名单 `Origin` 时连同 `/health` 与 `OPTIONS` 一并拒绝（`403`）。`GET /api/config` 与 `GET /api/character-map` 返回体包含宿主机目录字段（`outputDir`/`workDir`/`folder`），MCP 封装层不得原样透出。
+- **`gamesRoot` 分叉风险与物理绑定约束**：`/health` 与 `GET /api/config` 均不返回 `gamesRoot`；`QueueService` 仅在 `config.gamesRoot === ~/.webgal_terre/games` 时自动纠正为 `TerreUserData.GamesRoot(terreDir)`。实测证实当 `config.gamesRoot` 与 `terreDir/data/games` 不一致时（如未启 `portable: true` 的旧打包配置），`LocateScene`（`/api/config`、`/api/jobs`、`/api/timing`）与 `gamesRoot`（`POST /api/authoring/read` 入参 `{ project, path: ".webvideo-plus/authoring.json" }`、备份、提交、创建）会指向不同物理目录。MCP 侧在执行任何有副作用服务操作前，必须通过 `service-state.json` 匹配 `serviceId` 读取 `runtime-session.json`，验证 `realpath(effectiveGamesRoot) === realpath(TerreUserData.GamesRoot(terreDir))` 且等于 `realpath(dirname(projectDir))`，否则拒绝服务调用。
+
 ## 5. 可调用能力与 Agent 工作流的边界
 
 ### 5.1 MCP 应暴露为可调用能力的数据动作
