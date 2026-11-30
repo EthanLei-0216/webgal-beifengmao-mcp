@@ -1,6 +1,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import * as z from 'zod/v4';
+import type { ConfigState } from '../config/index.js';
 import { createPathAuthorizer, resolveToolInputPath } from '../security/index.js';
 import type { DiscoveryOptions } from './project-discovery.js';
 import { sceneProjectContext } from './project-context.js';
@@ -61,6 +62,37 @@ function navigationJson(text: string): unknown {
   const match = /^\uFEFF?\s*globalThis\.WebVideoNavigationMetadata\s*=\s*([\s\S]*?)\s*;\s*$/.exec(text);
   if (!match) throw new Error('Invalid navigation metadata wrapper');
   return JSON.parse(match[1]!) as unknown;
+}
+
+export async function loadStaticCharacterMap(state: ConfigState): Promise<{ available: boolean; entries: Array<{ id: string; names: string[] }>; warnings: string[] }> {
+  if (state.status === 'unconfigured' || !state.config.installRoot) return { available: false, entries: [], warnings: ['Static character map is unavailable'] };
+  try {
+    const mapping = obj(await readJson(await createPathAuthorizer(state).installRead('WebVideoData/user-data/character-map/characters.json')));
+    const rows = mapping.rows;
+    if (mapping.schemaVersion !== 1 || !Array.isArray(rows)) throw new Error('Invalid mapping');
+    const entries = rows.map((row) => ({ id: safeText(obj(row).id), names: aliases(obj(row).names) }))
+      .filter((row): row is { id: string; names: string[] } => !!row.id && row.names.length > 0);
+    return { available: true, entries, warnings: [] };
+  } catch { return { available: false, entries: [], warnings: ['Static character map is missing or invalid'] }; }
+}
+
+export async function loadStaticFilterPresets(state: ConfigState): Promise<{ available: boolean; presets: Array<{ id: string; name: string; appliesTo: string; effects: Record<string, unknown>[] }>; warnings: string[] }> {
+  if (state.status === 'unconfigured' || !state.config.installRoot) return { available: false, presets: [], warnings: ['Static filter presets are unavailable'] };
+  try {
+    const file = await createPathAuthorizer(state).installRead('video-export/browser/navigation-metadata.js');
+    const size = await stat(file);
+    if (size.size > 4 * 1024 * 1024) throw new Error('File too large');
+    const text = await readFile(file, 'utf8');
+    if (Buffer.byteLength(text) > 4 * 1024 * 1024) throw new Error('File too large');
+    const rows = obj(navigationJson(text)).filterPresets;
+    if (!Array.isArray(rows)) throw new Error('Invalid presets');
+    const presets = rows.map((row) => {
+      const entry = obj(row);
+      return { id: safeText(entry.id), name: safeText(entry.name), appliesTo: safeText(entry.appliesTo),
+        effects: Array.isArray(entry.effects) ? entry.effects.map((effect) => obj(sanitize(effect))) : [] };
+    }).filter((row): row is { id: string; name: string; appliesTo: string; effects: Record<string, unknown>[] } => !!row.id && !!row.name && !!row.appliesTo);
+    return { available: true, presets, warnings: [] };
+  } catch { return { available: false, presets: [], warnings: ['Static filter presets are missing or invalid'] }; }
 }
 
 // A12 maps to running WebVideo+ APIs; this stage reads only saved static files and project metadata.

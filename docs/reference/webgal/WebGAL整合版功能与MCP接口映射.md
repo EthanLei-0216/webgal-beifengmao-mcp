@@ -236,7 +236,7 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 | 发现与读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`list_assets`、`inspect_model`、`read_config` | `rootId`/`projectId`、相对路径、引擎 ID/版本（含 `unknown`）、场景原文单一 `sha256`、资源路径与依赖。 |
 | 生成与修改 | `create_project`、`validate_script`、`plan_scene_patch`、`commit_scene_patch`、`create_scene`、`upload_asset`、`update_config` | 改前/改后差异、解析结果、受影响场景、`appliedState`、`retryable`、备份 ID、创建任务状态与落盘核验；改写已有文本须验证预期 `sha256`。 |
 | 演出检查 | `inspect_script_state`、`check_asset_dependencies`、`read_effect_catalog`、`read_cached_timing`、`run_timing_analysis`（有副作用任务）、`preview_at_statement` | 可机器核查的错误与警告、目标句定位、是否真正取得预览（区分只读读取时间与入队分析任务）。 |
-| 批量制作 | `plan_id_completion`、`plan_expression_prep`、`plan_auto_exit`、`plan_filter_change`、`plan_batch_next` | 只读变更计划先于提交；每项标明具体原句与选区。 |
+| 批量制作 | `plan_batch_edit`（`id_completion`、`expression_prep`、`auto_exit`、`filter_change`、`batch_next`） | 五套规则统一为只读变更计划，先于提交；每项标明具体原句与选区。 |
 | 视频导出 | `get_export_capabilities`、`queue_export`、`get_export_job`、`cancel_or_retry_job`、`verify_export_file` | 任务 ID、状态、`subtitleWarning` / `scanWarningCount` / 实际引擎信息、交付输出位置及媒体信息。 |
 | 回退 | `list_backups`、`preview_restore_diff`、`restore_backup` | 目标版本、场景与差异；恢复前校验当前 `sha256` 并保存当前版本。 |
 

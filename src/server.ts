@@ -17,6 +17,8 @@ import { inspectModel, inspectModelInputSchema, inspectModelOutputSchema } from 
 import { readLocalPresets, readLocalPresetsInputSchema, readLocalPresetsOutputSchema } from './tools/local-presets.js';
 import { validateScript, validateScriptInputSchema, validateScriptOutputSchema, inspectScriptState, inspectScriptStateInputSchema, inspectScriptStateOutputSchema } from './tools/script-validation.js';
 import { checkAssetDependencies, checkAssetDependenciesInputSchema, checkAssetDependenciesOutputSchema } from './tools/asset-dependencies.js';
+import { planScenePatch, planScenePatchInputSchema, planScenePatchOutputSchema, planBatchEdit, planBatchEditInputSchema, planBatchEditOutputSchema } from './tools/scene-planning.js';
+import { readCachedTiming, readCachedTimingInputSchema, readCachedTimingOutputSchema } from './tools/cached-timing.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -132,6 +134,16 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('check_asset_dependencies', { description: 'Check saved scene asset and static scene-chain references against local authorized files and bounded model cores. Does not access network or edit files.',
     inputSchema: checkAssetDependenciesInputSchema, outputSchema: checkAssetDependenciesOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => checkAssetDependencies(input, discoveryOptions));
+
+  server.registerTool('plan_scene_patch', { description: 'Plan local edits to one saved scene with a read-only diff, original-byte SHA-256 and in-memory syntax validation. Does not edit files or read unsaved buffers.',
+    inputSchema: planScenePatchInputSchema, outputSchema: planScenePatchOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => planScenePatch(input, discoveryOptions));
+  server.registerTool('plan_batch_edit', { description: 'Plan one saved scene with static WebVideo+ batch rules, a read-only diff and in-memory syntax validation. Does not edit files or contact services.',
+    inputSchema: planBatchEditInputSchema, outputSchema: planBatchEditOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => planBatchEdit(input, discoveryOptions));
+  server.registerTool('read_cached_timing', { description: 'Read saved timing cache and compare it with the saved script; optionally include a static text and wait estimate. Does not start timing analysis or edit files.',
+    inputSchema: readCachedTimingInputSchema, outputSchema: readCachedTimingOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => readCachedTiming(input, discoveryOptions));
 
   return server;
 }

@@ -35,7 +35,7 @@ test('stdio lists four read-only schemas and returns matching structured JSON wi
   const f = await fixture(t), c = await client(f.configPath);
   try {
     const listed = await c.listTools();
-    assert.equal(listed.tools.length, 15);
+    assert.equal(listed.tools.length, 18);
     for (const name of ['list_shared_libraries', 'resolve_shared_asset', 'inspect_model', 'read_local_presets']) {
       const tool = listed.tools.find((x) => x.name === name);
       assert.ok(tool);

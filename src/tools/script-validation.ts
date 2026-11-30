@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import * as z from 'zod/v4';
 import { resolveToolInputPath } from '../security/index.js';
-import { analyzeChooseStatement, BEIFENG_COMMANDS, CONTROL_FLOW_COMMANDS, getStaticLinearSceneChange, hasRuntimeVariable, KNOWN_COMMANDS, parseWebgalScript, POSITIONS, type Statement } from '../webgal/script-parser.js';
+import { analyzeChooseStatement, BEIFENG_COMMANDS, CONTROL_FLOW_COMMANDS, getStaticLinearSceneChange, hasRuntimeVariable, KNOWN_COMMANDS, parseWebgalScript, POSITIONS, type ParsedScript, type Statement } from '../webgal/script-parser.js';
 import { analyzeStageState, invalidSpeakerSource, matchAuthoringMarkers, type StateIssue } from '../webgal/stage-state.js';
 import { detectProjectEngine, type DiscoveryOptions } from './project-discovery.js';
 import { sceneProjectContext } from './project-context.js';
@@ -111,6 +111,9 @@ function validate(statements: Statement[], parseIssues: { startLine: number; end
   }
   all.sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine || a.code.localeCompare(b.code));
   return { diagnostics: all, blockerCount, firstBlockerLine };
+}
+export function validateParsedScript(parsed: ParsedScript, family: z.output<typeof engineFamily>) {
+  return validate(parsed.statements, parsed.issues, family);
 }
 function sceneError(error: unknown) {
   const code = (error as Error).message;

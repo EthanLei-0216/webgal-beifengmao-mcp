@@ -16,16 +16,16 @@ const MULTILINE_JSON = new Set(['setCamera', 'setHandheld', 'setWind', 'setLight
 export type ArgValue = string | number | boolean;
 export type ScriptArg = { key: string; value: ArgValue; rawValue?: string };
 export type Statement = {
-  startLine: number; endLine: number; source: string; command: string; commandRaw: string;
+  startLine: number; endLine: number; startOffset: number; endOffset: number; source: string; command: string; commandRaw: string;
   rawContent: string; content: string; inlineComment?: string; speaker?: string;
   rawArgs: ScriptArg[]; args: Record<string, ArgValue>; isNone: boolean; fellBackToSay: boolean;
 };
 export type ParseIssue = { code: 'unclosed_multiline_json'; startLine: number; endLine: number; message: string };
 export type ParsedScript = { totalLines: number; statements: Statement[]; issues: ParseIssue[] };
-type Span = { source: string; parseText: string; startLine: number; endLine: number };
+type Span = { source: string; parseText: string; startLine: number; endLine: number; startOffset: number; endOffset: number };
 
 /** Index immediately after a complete JSON value, or -1 for an incomplete value. */
-function jsonEnd(text: string, from: number): number {
+export function jsonEnd(text: string, from: number): number {
   const stack: string[] = [];
   let quoted = false, escaped = false;
   for (let i = from; i < text.length; i++) {
@@ -103,7 +103,7 @@ function parseSpan(span: Span): Statement | undefined {
   const source = span.source;
   const trimmed = span.parseText.trim();
   if (!trimmed) return undefined;
-  if (trimmed.startsWith(';')) return { startLine: span.startLine, endLine: span.endLine, source, command: 'comment', commandRaw: ';', rawContent: '', content: '', inlineComment: trimmed.slice(1).trim(), rawArgs: [], args: {}, isNone: true, fellBackToSay: false };
+  if (trimmed.startsWith(';')) return { startLine: span.startLine, endLine: span.endLine, startOffset: span.startOffset, endOffset: span.endOffset, source, command: 'comment', commandRaw: ';', rawContent: '', content: '', inlineComment: trimmed.slice(1).trim(), rawArgs: [], args: {}, isNone: true, fellBackToSay: false };
   const colon = trimmed.indexOf(':');
   const prefix = colon < 0 ? trimmed.split(' -')[0]!.trim() : trimmed.slice(0, colon).trim();
   const jsonCommand = colon >= 0 && MULTILINE_JSON.has(prefix) && trimmed.slice(colon + 1).trimStart().startsWith('{');
@@ -136,7 +136,7 @@ function parseSpan(span: Span): Statement | undefined {
   const speaker = command === 'say'
     ? (actualColon >= 0 && commandRaw && commandRaw !== 'say' ? commandRaw : speakerArg)
     : undefined;
-  return { startLine: span.startLine, endLine: span.endLine, source, command, commandRaw, rawContent,
+  return { startLine: span.startLine, endLine: span.endLine, startOffset: span.startOffset, endOffset: span.endOffset, source, command, commandRaw, rawContent,
     content: isNone ? '' : rawContent, ...(inlineComment !== undefined ? { inlineComment } : {}),
     ...(speaker !== undefined ? { speaker } : {}),
     rawArgs: parsed.rawArgs, args: parsed.args, isNone, fellBackToSay: actualColon >= 0 && !!commandRaw && !known };
@@ -149,6 +149,9 @@ export function parseWebgalScript(source: string): ParsedScript {
   const normalized = source.replace(/^\uFEFF/, '').replace(/\r/g, '');
   const physical = normalized ? normalized.split('\n') : [];
   if (normalized.endsWith('\n')) physical.pop();
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of physical) { starts.push(offset); offset += line.length + (offset + line.length < normalized.length ? 1 : 0); }
   const totalLines = physical.length;
   const issues: ParseIssue[] = [];
   const first: Span[] = [];
@@ -165,7 +168,7 @@ export function parseWebgalScript(source: string): ParsedScript {
       }
       if (jsonEnd(text, text.indexOf('{', match.index)) < 0) issues.push({ code: 'unclosed_multiline_json', startLine, endLine: i + 1, message: 'Multiline JSON body is not closed' });
     }
-    first.push({ source: text, parseText: text, startLine, endLine: i + 1 });
+    first.push({ source: text, parseText: text, startLine, endLine: i + 1, startOffset: starts[startLine - 1]!, endOffset: starts[i + 1] ?? normalized.length });
   }
   const second: Span[] = [];
   for (const span of first) {
@@ -174,6 +177,7 @@ export function parseWebgalScript(source: string): ParsedScript {
       previous.source += `\n${span.source}`;
       previous.parseText = joinContinuation(previous.parseText, span.parseText);
       previous.endLine = span.endLine;
+      previous.endOffset = span.endOffset;
     } else second.push({ ...span });
   }
   const third: Span[] = [];
@@ -184,6 +188,7 @@ export function parseWebgalScript(source: string): ParsedScript {
       span.source += `\n${next.source}`;
       span.parseText = joinContinuation(span.parseText.slice(0, -1), next.parseText);
       span.endLine = next.endLine;
+      span.endOffset = next.endOffset;
     }
     third.push(span);
   }
