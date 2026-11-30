@@ -1,6 +1,6 @@
 # WebGAL 北风猫整合版 MCP Server
 
-这是独立于 WebGAL 安装目录的本地 MCP Server。目前提供 18 个工具：2 个基础设施工具和 16 个只读业务工具，可在本地显式授权范围内读取已保存的 WebGAL 工程文件。现有工具不修改工程文件，也不触发运行中服务的写入或后台任务。
+这是独立于 WebGAL 安装目录的本地 MCP Server。目前提供 24 个工具：2 个基础设施工具、18 个只读业务工具（含备份盘点与恢复差异预览）和 4 个单文件离线受控写入/恢复工具，可在本地显式授权范围内读取或受控修改已保存的 WebGAL 工程文件。写入与恢复工具仅支持离线模式（检测到本机服务运行时默认拒绝覆写），不触发运行中服务的写入或后台任务。
 
 ## 环境与安装
 
@@ -38,6 +38,8 @@ npm start
 | 工程与素材读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`read_config`、`list_assets`、`list_shared_libraries`、`resolve_shared_asset`、`inspect_model`、`read_local_presets` | 读取已保存的工程、场景、配置、素材、模型和静态预设 |
 | 剧本检查 | `validate_script`、`inspect_script_state`、`check_asset_dependencies` | 静态校验剧本、舞台状态和素材引用 |
 | 只读规划与缓存 | `plan_scene_patch`、`plan_batch_edit`、`read_cached_timing` | 生成内存中的修改计划，读取已保存的时间缓存 |
+| 单文件离线受控写入 | `commit_scene_patch`、`create_scene`、`update_config` | 离线单文件剧本修改、新建场景与配置更新（含基线哈希校验、自动备份与读回复验） |
+| 备份与回退 | `list_backups`、`preview_restore_diff`、`restore_backup` | 盘点兼容备份、预览恢复差异及离线受控回退（先存当前快照） |
 
 ## 用 MCP Inspector 调试
 
