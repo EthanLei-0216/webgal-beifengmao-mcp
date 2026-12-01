@@ -547,3 +547,24 @@ test('audio telemetry and bundled file probe remain machine evidence only, with 
   assert.equal(noAudio.status, 'unverified');
   assert.equal(noAudio.reasonCode, 'NO_AUDIO_IN_REACHED_SCOPE');
 });
+
+test('start.txt drains the initial boot snapshot and title_to_start waits for sentenceId > 0 without settling active animations', { timeout: 20000 }, async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.project, 'game', 'animation'), { recursive: true });
+  await writeFile(path.join(f.project, 'game', 'animation', 'shake.json'), JSON.stringify([
+    { position: { x: 0, y: 0 }, duration: 0 }, { position: { x: 100, y: 0 }, duration: 1000 },
+  ]));
+  await writeFile(path.join(f.project, 'game', 'scene', 'start.txt'),
+    'setAnimation:shake -target=fig-center -next;\nAlice:Shake beat.;\n');
+  const fresh = (await stdioCall(f, 'boot_race', { projectId: 'games/demo', scenePath: 'start.txt',
+    entryMode: 'scene_fresh_replay', targetLines: [2], sampleOffsetsMs: [0, 30], includeImages: false })).structuredContent;
+  assert.equal(fresh.layers.playerExecution.status, 'verified');
+  assert.equal(fresh.layers.evidence.continuousPlayback.stepsExecuted, 1);
+  assert.ok(fresh.samples.every((sample) => sample.keyframeAttribution[0]?.runtimeAnimationActive === true));
+
+  const title = (await stdioCall(f, 'boot_race', { projectId: 'games/demo', scenePath: 'start.txt',
+    entryMode: 'title_to_start', targetLines: [2], sampleOffsetsMs: [0, 30], includeImages: false })).structuredContent;
+  assert.equal(title.layers.playerExecution.status, 'verified');
+  assert.equal(title.layers.evidence.continuousPlayback.stepsExecuted, 0);
+  assert.ok(title.samples.every((sample) => sample.keyframeAttribution[0]?.runtimeAnimationActive === true));
+});

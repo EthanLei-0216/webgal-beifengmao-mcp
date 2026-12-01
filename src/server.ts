@@ -155,7 +155,7 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
     inputSchema: readCachedTimingInputSchema, outputSchema: readCachedTimingOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => readCachedTiming(input, discoveryOptions));
 
-  server.registerTool('commit_scene_patch', { description: 'Commit planned edits or a complete replacement to one saved scene after offline, SHA-256, and static validation checks; create a backup and verify disk bytes. Does not read unsaved editor buffers.',
+  server.registerTool('commit_scene_patch', { description: 'Commit planned edits or a complete replacement (fullText requires baselineTruncated: false) to one saved scene after offline, SHA-256, and static validation checks; create a backup and verify disk bytes. Does not read unsaved editor buffers.',
     inputSchema: commitScenePatchInputSchema, outputSchema: commitScenePatchOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => commitScenePatch(input, discoveryOptions));
   server.registerTool('create_scene', { description: 'Create one new saved scene exclusively after offline and static validation checks; verify disk bytes. Does not overwrite existing files or create a backup.',
@@ -181,10 +181,10 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
     inputSchema: uploadAssetInputSchema, outputSchema: uploadAssetOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => uploadAsset(input, discoveryOptions));
 
-  server.registerTool('sync_editor_preview', { description: 'Synchronize an already running Terre embedded preview to a statement in a saved scene through its verified local WebSocket, and return the committed stage snapshot. Does not start Terre, capture screenshots, test interaction or audio, or edit files; use verify_scene_playback for isolated visual evidence.',
+  server.registerTool('sync_editor_preview', { description: 'Synchronize an already running Terre embedded preview to a statement in a saved scene through its verified local WebSocket, and return the committed stage snapshot. Terre native preview loads assets independently of MCP sharedAssetRoots (unregistered __shared assets can render blank or block MyGO stopBeforeTarget/setCamera). Does not start Terre, capture screenshots, test interaction or audio, or edit files; use verify_scene_playback for isolated visual evidence.',
     inputSchema: syncEditorPreviewInputSchema, outputSchema: syncEditorPreviewOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => syncEditorPreview(input, discoveryOptions));
-  server.registerTool('verify_scene_playback', { description: 'Run a saved scene forward in a fresh isolated player. Return bounded multi-offset screenshots, runtime and WebGL evidence, keyframe interval attribution, and optional manual advance, AUTO cancellation, audio telemetry and bundled ffprobe checks. Audio evidence never represents human listening; saved files are read without editing project or install files or reading unsaved Terre buffers.',
+  server.registerTool('verify_scene_playback', { description: 'Run a saved scene forward in a fresh isolated player. Return bounded multi-offset screenshots (sampleOffsetsMs accepts 1-4 offsets in 0-5000 ms), runtime and WebGL evidence, keyframe interval attribution, and optional manual advance, AUTO cancellation, audio telemetry and bundled ffprobe checks. Audio evidence never represents human listening; saved files are read without editing project or install files or reading unsaved Terre buffers.',
     inputSchema: verifyScenePlaybackInputSchema, outputSchema: verifyScenePlaybackOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } }, async (input) => verifyScenePlayback(input, discoveryOptions));
 

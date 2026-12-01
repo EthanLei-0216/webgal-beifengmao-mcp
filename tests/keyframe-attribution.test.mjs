@@ -120,3 +120,11 @@ test('unsafe named animation path is rejected, never read outside the project an
   await assert.rejects(collect('setAnimation:../secret -target=fig-center -next\nsay:Later;', dir));
   await assert.rejects(collect('setAnimation:C:/host/file -target=fig-center -next\nsay:Later;', dir));
 });
+
+test('enter/exit fade keys (-softin/-softoff) do not satisfy setAnimation runtimeAnimationActive', async (t) => {
+  const dir = await project(t);
+  const [shake] = await collect('setAnimation:shake -target=fig-center -next\nsay:Look;', dir);
+  assert.equal(at(shake, 350, [{ key: 'fig-center-softin', targetKey: 'fig-center' }]).runtimeAnimationActive, false);
+  assert.equal(at(shake, 350, [{ key: 'fig-center-softoff', targetKey: 'fig-center' }]).runtimeAnimationActive, false);
+  assert.equal(at(shake, 350, [{ key: 'fig-center-shake-1000', targetKey: 'fig-center' }]).runtimeAnimationActive, true);
+});

@@ -16,6 +16,10 @@ function mockBrowser({ previewPort }) {
   let autoEnabled = false;
   let autoTimer;
   let driftTimer;
+  let syncSettled = !hasMode('boot_race');
+  let activeAnimations = [{ key: 'a', targetKey: 'fig-center' }, { key: 'b', targetKey: 'fig-center' }];
+  const timers = new Set();
+  const later = (fn, ms) => { const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms); timers.add(timer); };
   const diagnostics = { consoleErrors: [], pageExceptions: hasMode('page_error') ? ['Simulated player exception'] : [],
     failedAssetRequests: hasMode('asset_error')
       ? [{ urlPath: '/game/background/missing.png', status: 404 }]
@@ -30,8 +34,10 @@ function mockBrowser({ previewPort }) {
     figName: hasMode('optional_sdk_404') ? './game/figure/alice.png' : 'alice.png',
     showName: 'Alice', showText: 'hello', effects: [], PerformList: [],
   } });
-  const sendSnapshot = () => {
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ kind: 'event', type: 'stage.snapshot.updated', payload: snapshot() }));
+  const sendSnapshot = (sceneName = 'start.txt', id = sentenceId) => {
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ kind: 'event', type: 'stage.snapshot.updated', payload: { ...snapshot(), sceneName, sentenceId: id } }));
+    }
   };
   const toggleAuto = () => {
     autoEnabled = !autoEnabled;
@@ -57,13 +63,17 @@ function mockBrowser({ previewPort }) {
         if (envelope.type === 'session.register-preview' && envelope.kind === 'response') {
           if (!hasMode('timeout')) {
             ws.send(JSON.stringify({ kind: 'event', type: 'preview.ready.updated', payload: { ready: true } }));
-            sendSnapshot();
+            if (hasMode('boot_race')) later(() => sendSnapshot('start.txt', 0), 25);
+            else sendSnapshot();
           }
         }
         if (envelope.type === 'preview.command.sync-scene' && envelope.kind === 'request') {
           sentenceId = envelope.payload.sentenceId;
           ws.send(JSON.stringify({ kind: 'response', type: envelope.type, requestId: envelope.requestId, payload: {} }));
-          sendSnapshot();
+          if (hasMode('boot_race')) {
+            syncSettled = false;
+            later(() => { syncSettled = true; sendSnapshot('start.txt', sentenceId); }, 60);
+          } else sendSnapshot();
         }
       });
       await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
@@ -75,8 +85,21 @@ function mockBrowser({ previewPort }) {
         toggleAuto();
       } else if (selector === '#FullScreenClick') {
         if (autoEnabled) toggleAuto();
-        else if (!hasMode('manual_stalled')) sentenceId++;
+        else if (hasMode('boot_race')) {
+          if (!syncSettled) { activeAnimations = []; sendSnapshot('start.txt', 0); return; }
+          if (sentenceId >= 2) { activeAnimations = []; sendSnapshot(); return; }
+          sentenceId = 2;
+          activeAnimations = [{ key: 'fig-center-shake-1000', targetKey: 'fig-center' }];
+        } else if (!hasMode('manual_stalled')) sentenceId++;
         sendSnapshot();
+      } else if (hasMode('boot_race') && selector !== '.html-body__title-enter') {
+        sendSnapshot('start.txt', 0);
+        later(() => sendSnapshot('', 0), 15);
+        later(() => {
+          sentenceId = 2;
+          activeAnimations = [{ key: 'fig-center-shake-1000', targetKey: 'fig-center' }];
+          sendSnapshot('start.txt', 2);
+        }, 40);
       } else { sentenceId = 0; sendSnapshot(); }
     },
     async pressKey(key) { if (key === 'KeyA' && hasMode('auto_key_a')) toggleAuto(); },
@@ -104,13 +127,15 @@ function mockBrowser({ previewPort }) {
           { key: 'fig-center', kind: 'figure', visible: true, alpha: 1, effectiveAlpha: 1,
             bounds: { x: 1400, y: 0, width: 200, height: 500, outOfFrame: true, coversStage: false },
             live2d: { modelCount: 1, readyCount: 0, motionPlaying: false, selectionError: 'motion missing' } },
-        ], activeAnimations: [{ key: 'a', targetKey: 'fig-center' }, { key: 'b', targetKey: 'fig-center' }],
+        ], activeAnimations,
         lockedTargets: ['fig-center'], multiTrackTargets: ['fig-center'] };
     },
     async screenshot() { return pixel; },
     async close() {
       clearTimeout(autoTimer);
       clearTimeout(driftTimer);
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
       ws?.terminate();
       if (process.env.WEBGAL_TEST_CLOSE_MARKER) await writeFile(process.env.WEBGAL_TEST_CLOSE_MARKER, 'closed');
     },

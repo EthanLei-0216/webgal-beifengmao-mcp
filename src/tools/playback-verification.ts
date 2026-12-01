@@ -37,7 +37,7 @@ export const verifyScenePlaybackInputSchema = z.strictObject({
   }).default({ manualAdvance: false, autoControl: false, audio: false }).describe('Optional Stage 6.2 checks'),
   autoCancelMode: z.enum(['button', 'click', 'both']).default('both').describe('AUTO cancellation paths to verify'),
   sampleOffsetsMs: z.array(z.number().int().min(0).max(5000)).min(1).max(4).optional()
-    .describe('Strictly increasing offsets after arriving at each target statement'),
+    .describe('1-4 strictly increasing offsets (0-5000 ms) after arriving at each target statement'),
   probeAudioFiles: z.boolean().default(true).describe('Probe referenced audio through the authorized bundled ffprobe'),
 });
 
@@ -510,6 +510,12 @@ export async function verifyScenePlayback(input: z.output<typeof verifyScenePlay
       browserVersion: safe(browser.browserVersion, 100), viewport: input.viewport, mutedAudio: true };
     await browser.navigate(`${server.url}/index.html`, Math.max(1000, deadline - Date.now()));
     await server.waitForReady(Math.max(1000, deadline - Date.now()));
+    if (server.snapshotCount === 0) {
+      // WebGAL emits an initial boot snapshot (start.txt:0) right after preview.ready.updated;
+      // drain it first so sync-scene/title_to_start waits do not match the stale boot frame.
+      try { await server.waitForSnapshot(() => true, Math.max(100, Math.min(1000, deadline - Date.now())), 0); }
+      catch { /* Custom shells may only emit snapshots after a command or user interaction. */ }
+    }
     if (input.entryMode === 'title_to_start') {
       try {
         await browser.waitForVisible('.html-body__title-enter', 1500);
@@ -517,13 +523,13 @@ export async function verifyScenePlayback(input: z.output<typeof verifyScenePlay
         await browser.waitForHidden('.html-body__title-enter', Math.max(1500, Math.min(4000, deadline - Date.now())));
       } catch { /* Some shells show the title immediately. */ }
       const startButton = '.title__enter-game-target + div > div > div, [class*="Title_buttonList"] > [class*="Title_button"]';
-      const beforeStart = server.snapshotCount;
       await browser.waitForVisible(startButton, Math.max(1000, deadline - Date.now()));
+      const beforeStart = server.snapshotCount;
       await browser.click(startButton, Math.max(1000, deadline - Date.now()));
       try {
-        await server.waitForSnapshot((snapshot) => snapshotAt(snapshot, saved.scenePath) !== undefined,
-          Math.max(500, Math.min(5000, deadline - Date.now())), beforeStart);
-      } catch { /* Continue to forward stepping if the shell enters without an immediate snapshot. */ }
+        await server.waitForSnapshot((snapshot) => (snapshotAt(snapshot, saved.scenePath) ?? 0) > 0,
+          Math.max(500, Math.min(3000, deadline - Date.now())), beforeStart);
+      } catch { /* Continue to forward stepping if the shell enters without advancing past line 0. */ }
     } else {
       let preRollLine = 0;
       if (input.entryMode === 'fresh_jump_with_preroll') {

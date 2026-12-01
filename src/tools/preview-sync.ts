@@ -221,11 +221,18 @@ export async function syncEditorPreview(input: z.output<typeof syncEditorPreview
         : /SNAPSHOT_TIMEOUT|PREVIEW_TIMEOUT/.test(String(error)) ? 'PREVIEW_TIMEOUT' : 'PREVIEW_SYNC_FAILED';
       const snapshotReceived = socket.snapshotCount > afterIndex;
       const committedStage = snapshotReceived ? summarizeStageSnapshot(socket.snapshots.at(-1)) : undefined;
+      const priorSnapshot = !snapshotReceived && socket.snapshots.length > 0 ? summarizeStageSnapshot(socket.snapshots.at(-1)) : undefined;
+      if (priorSnapshot && (priorSnapshot.sceneName !== undefined || priorSnapshot.sentenceId !== undefined)) {
+        warnings.push(`Last pre-command snapshot was ${priorSnapshot.sceneName ?? 'unknown'}:${priorSnapshot.sentenceId ?? 'unknown'}`);
+      }
+      const timeoutHint = code === 'PREVIEW_TIMEOUT' && applyStopBeforeTarget
+        ? 'Terre did not confirm the requested saved statement snapshot before timeout; MyGO stopBeforeTarget/setCamera waits for stage assets to load in Terre (unregistered __shared assets can block it)'
+        : 'Terre did not confirm the requested saved statement snapshot';
       return structuredResult(syncEditorPreviewOutputSchema, { ...base, sync: { status: 'failed', reasonCode: code,
         gamesRootBound: true, targetWindowProjectVerified: false, serviceVersion: sanitizeLocalHttpText(target.serviceVersion),
         snapshotReceived, ...(committedStage ? { committedStage, reachedSceneName: committedStage.sceneName,
           reachedSentenceId: committedStage.sentenceId } : {}),
-        unverifiedReason: 'Terre did not confirm the requested saved statement snapshot' } });
+        unverifiedReason: timeoutHint } });
     }
   } finally { await socket?.close(); }
 }

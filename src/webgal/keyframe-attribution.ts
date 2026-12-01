@@ -183,9 +183,10 @@ export function attributeTimelinesAtOffset(
 ): KeyframeAttribution[] {
   return timelines.map((timeline) => {
     const frames = timeline.frames;
+    const isFadeTransition = (key: string): boolean => /-(?:softin|softoff)$/.test(key);
     const runtimeAnimationActive = activeRuntimeAnimations.some((entry) => timeline.targetKey.startsWith('camera')
       ? entry.key.startsWith('camera') || (entry.targetKey?.startsWith('camera') ?? false)
-      : entry.targetKey === timeline.targetKey || entry.key === timeline.targetKey);
+      : !isFadeTransition(entry.key) && (entry.targetKey === timeline.targetKey || entry.key === timeline.targetKey));
     const base = { sourceCommand: timeline.sourceCommand, sourceLine: timeline.sourceLine,
       statementId: timeline.statementId, triggerScope: timeline.triggerScope, targetKey: timeline.targetKey,
       ...(timeline.animationName ? { animationName: timeline.animationName } : {}),
