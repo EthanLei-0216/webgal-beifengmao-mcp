@@ -24,7 +24,7 @@ async function fixture(t) {
   return { base, project, install, state };
 }
 const call = (source, options, extra = {}) => readLocalPresets(readLocalPresetsInputSchema.parse({ source, ...extra }), options).then((r) => JSON.parse(r.content[0].text));
-test('six local sources filter and page while keeping project presets independent of installRoot', async (t) => {
+test('local sources filter and page while keeping project presets independent of installRoot', async (t) => {
   const f = await fixture(t), options = { configState: f.state };
   assert.equal((await call('character_map', options, { query: '阿丽丝' })).items[0].id, 'alice');
   assert.equal((await call('anogo_actions', options, { query: 'smile' })).items[0].motion, 'wave');
@@ -61,4 +61,51 @@ test('missing optional source, invalid JavaScript and unsafe templates are handl
   assert.equal((await call('effect_presets', options)).errorCode, 'PRESET_PARSE_ERROR');
   const missingInstall = path.join(f.base, 'empty-install'); await mkdir(missingInstall);
   assert.equal((await call('character_map', { configState: { ...f.state, config: { ...f.state.config, installRoot: missingInstall } } })).sourceAvailable, false);
+});
+
+test('installed engines merge official and derivative roots with safe metadata and paging', async (t) => {
+  const f = await fixture(t), options = { configState: f.state };
+  const official = path.join(f.install, 'assets', 'templates', 'WebGAL_Template');
+  const data = path.join(f.install, 'data', 'derivative-engines');
+  const fallback = path.join(f.install, 'assets', 'templates', 'Derivative_Engine');
+  await Promise.all([official, path.join(data, 'MyGO_v3.2.1'), path.join(data, 'Bad'), path.join(data, 'EmptyMeta'), path.join(data, 'ArrayMeta'),
+    path.join(fallback, 'MyGO_v3.2.1'), path.join(fallback, 'Other')].map((dir) => mkdir(dir, { recursive: true })));
+  await writeFile(path.join(official, 'webgal-engine.json'), JSON.stringify({ id: 'open-webgal.webgal', name: 'Official', version: '1', webgalVersion: '4.6.4', type: 'webgal' }));
+  await writeFile(path.join(data, 'MyGO_v3.2.1', 'webgal-engine.json'), JSON.stringify({ id: 'webgal-mygo.mygo', name: 'Data', version: '3.2.1' }));
+  await writeFile(path.join(fallback, 'MyGO_v3.2.1', 'webgal-engine.json'), JSON.stringify({ id: 'wrong', name: 'Fallback' }));
+  await writeFile(path.join(fallback, 'Other', 'webgal-engine.json'), JSON.stringify({ id: 'custom', name: 'C:\\Users\\private', version: '2' }));
+  await writeFile(path.join(data, 'Bad', 'webgal-engine.json'), '{');
+  await writeFile(path.join(data, 'EmptyMeta', 'webgal-engine.json'), '{}');
+  await writeFile(path.join(data, 'ArrayMeta', 'webgal-engine.json'), '[]');
+  const outside = path.join(f.base, 'outside-engine'); await mkdir(outside);
+  await writeFile(path.join(outside, 'webgal-engine.json'), '{}');
+  let junctionCreated = false;
+  try { await symlink(outside, path.join(data, 'Escape'), 'junction'); junctionCreated = true; }
+  catch (error) { if (error.code !== 'EPERM') throw error; t.diagnostic('Junction creation needs Windows privilege in this environment'); }
+  const all = await call('install_engines', options);
+  assert.equal(all.sourceAvailable, true); assert.equal(all.total, 3);
+  assert.equal(all.items.find((item) => item.engineKey === 'official').sourceKind, 'official_template');
+  assert.equal(all.items.find((item) => item.engineKey === 'MyGO_v3.2.1').name, 'Data');
+  assert.equal(all.items.find((item) => item.engineKey === 'Other').name, undefined);
+  assert.ok(all.warnings.some((warning) => warning.includes('Bad')));
+  assert.ok(all.warnings.some((warning) => warning.includes('EmptyMeta')));
+  assert.ok(all.warnings.some((warning) => warning.includes('ArrayMeta')));
+  if (junctionCreated) assert.ok(all.warnings.some((warning) => warning.includes('Escape')));
+  assert.equal((await call('install_engines', options, { query: 'Data' })).total, 1);
+  const page = await call('install_engines', options, { limit: 1, offset: 1 });
+  assert.equal(page.items.length, 1); assert.equal(page.total, 3); assert.equal(page.nextOffset, 2);
+  assert.ok(!JSON.stringify(all).includes(f.base));
+  assert.equal((await call('install_engines', options, { projectId: 'p' })).errorCode, 'INVALID_ARGUMENTS');
+  assert.equal((await call('install_engines', options, { category: 'x' })).errorCode, 'INVALID_ARGUMENTS');
+  const missingInstall = { configState: { ...f.state, config: { ...f.state.config, installRoot: undefined } } };
+  assert.equal((await call('install_engines', missingInstall)).errorCode, 'INSTALL_ROOT_NOT_CONFIGURED');
+  const emptyInstall = path.join(f.base, 'empty-install'); await mkdir(emptyInstall);
+  const empty = await call('install_engines', { configState: { ...f.state, config: { ...f.state.config, installRoot: emptyInstall } } });
+  assert.equal(empty.sourceAvailable, false); assert.ok(empty.warnings.length);
+  await rm(path.join(official, 'webgal-engine.json'));
+  const withoutDescriptor = await call('install_engines', options);
+  assert.ok(withoutDescriptor.warnings.some((warning) => warning.includes('Official')));
+  await mkdir(path.join(f.install, 'data', 'templates'), { recursive: true });
+  const templates = await call('install_templates', options);
+  assert.equal(templates.total, 1); assert.deepEqual(templates.warnings, []);
 });

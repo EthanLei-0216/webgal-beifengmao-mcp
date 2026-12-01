@@ -11,7 +11,8 @@ import { businessError, structuredResult } from './results.js';
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const DEFAULT_SCAN_DEPTH = 16;
 const DEFAULT_SCAN_ENTRIES = 5000;
-const categories = ['background', 'figure', 'bgm', 'vocal', 'video', 'tex', 'animation', 'template'] as const;
+export const ASSET_CATEGORIES = ['background', 'figure', 'bgm', 'vocal', 'video', 'tex', 'animation', 'template'] as const;
+export type AssetCategory = (typeof ASSET_CATEGORIES)[number];
 
 export const readConfigInputSchema = z.strictObject({
   projectId: z.string().min(1).describe('Stable project ID returned by list_projects'),
@@ -19,7 +20,7 @@ export const readConfigInputSchema = z.strictObject({
 });
 export const listAssetsInputSchema = z.strictObject({
   projectId: z.string().min(1).describe('Stable project ID returned by list_projects'),
-  category: z.enum(categories).describe('Asset directory beneath game; scene is listed with list_scenes'),
+  category: z.enum(ASSET_CATEGORIES).describe('Asset directory beneath game; scene is listed with list_scenes'),
   prefix: z.string().min(1).optional().describe('Optional relative subdirectory beneath the asset category'),
   recursive: z.boolean().default(false).describe('Descend into subdirectories; defaults to one directory level'),
   query: z.string().min(1).optional().describe('Case-insensitive substring of the category-relative asset path'),
@@ -41,7 +42,7 @@ const assetEntrySchema = z.object({
   sizeBytes: z.number().int().optional(), extension: z.string().optional(), modifiedAt: z.string(),
 });
 export const listAssetsOutputSchema = z.object({
-  projectId: z.string(), category: z.enum(categories), prefix: z.string(), recursive: z.boolean(),
+  projectId: z.string(), category: z.enum(ASSET_CATEGORIES), prefix: z.string(), recursive: z.boolean(),
   total: z.number().int(), directoryCount: z.number().int(), fileCount: z.number().int(),
   offset: z.number().int(), limit: z.number().int(), truncated: z.boolean(),
   scanTruncated: z.boolean(), nextOffset: z.number().int().optional(), warnings: z.array(z.string()),

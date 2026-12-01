@@ -44,14 +44,14 @@ async function backupFiles(dir) {
   try { return await readdir(dir); } catch { return []; }
 }
 
-test('real stdio exposes 24 tools and six exact contracts with paired structured JSON', async (t) => {
+test('real stdio exposes 26 tools and six exact contracts with paired structured JSON', async (t) => {
   const f = await fixture(t);
   const client = new Client({ name: 'write-contract', version: '1.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(repo, 'dist', 'index.js')],
     cwd: repo, env: { ...process.env, WEBGAL_MCP_CONFIG: f.configPath } }));
   try {
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 24);
+    assert.equal(tools.length, 26);
     const annotations = {
       commit_scene_patch: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       create_scene: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },

@@ -75,6 +75,15 @@ export function offlineError(result: OfflineError) {
 export class AtomicWriteError extends Error {
   constructor(readonly stage: 'before_rename' | 'rename') { super('Atomic file write failed'); }
 }
+export async function retryRename(from: string, to: string, renameFn: typeof fs.rename = fs.rename): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { await renameFn(from, to); return; }
+    catch (error) {
+      if (process.platform !== 'win32' || attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25 + attempt * 15));
+    }
+  }
+}
 export async function atomicWriteFile(targetPath: string, bytes: Buffer, fsOps: WriteFsOps = defaultFsOps): Promise<void> {
   const temp = path.join(path.dirname(targetPath), `.wvp-mcp-${randomUUID()}.tmp`);
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
@@ -86,13 +95,7 @@ export async function atomicWriteFile(targetPath: string, bytes: Buffer, fsOps: 
     await handle.sync();
     await handle.close(); handle = undefined;
     stage = 'rename';
-    for (let attempt = 0; ; attempt++) {
-      try { await fsOps.rename(temp, targetPath); renamed = true; return; }
-      catch (error) {
-        if (process.platform !== 'win32' || attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 25 + attempt * 15));
-      }
-    }
+    await retryRename(temp, targetPath, fsOps.rename); renamed = true;
   } catch {
     throw new AtomicWriteError(stage);
   } finally {
@@ -229,5 +232,68 @@ export async function executeCreateTransaction(input: CreateInput): Promise<TxRe
     const observedSha = sha256Buffer(observed);
     if (observedSha !== intendedSha) return txError('POST_WRITE_VERIFY_FAILED', 'unknown_needs_recheck', false, undefined, observedSha);
     return { ok: true, appliedState: 'applied', retryable: false, sha256: observedSha, sizeBytes: observed.length, warnings: [] };
+  } catch { return txError('POST_WRITE_VERIFY_FAILED', 'unknown_needs_recheck', false); }
+}
+
+type CreateFromFileInput = { sourcePath: string; targetPath: string; alreadyExistsCode: string; maxBytes: number; minBytes?: number;
+  authorizer: ReturnType<typeof createPathAuthorizer>; rootId: string; targetProjectRelativePath: string; fsOps?: WriteFsOps };
+async function streamFileHash(file: string, ops: WriteFsOps): Promise<{ sha256: string; sizeBytes: number }> {
+  const handle = await ops.open(file, 'r');
+  const hash = createHash('sha256'), buffer = Buffer.allocUnsafe(64 * 1024);
+  let sizeBytes = 0;
+  try {
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (!bytesRead) break;
+      hash.update(buffer.subarray(0, bytesRead)); sizeBytes += bytesRead;
+    }
+  } finally { await handle.close(); }
+  return { sha256: hash.digest('hex'), sizeBytes };
+}
+export async function executeCreateFromFileTransaction(input: CreateFromFileInput): Promise<TxResult> {
+  const ops = input.fsOps ?? defaultFsOps;
+  try { await ops.lstat(input.targetPath); return txError(input.alreadyExistsCode, 'not_applied', false); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return txError('WRITE_FAILED', 'not_applied', true); }
+  let createdDirs: string[] = [];
+  try { createdDirs = await ensureSafeParentDirs(input.authorizer, input.rootId, input.targetProjectRelativePath, ops); }
+  catch { return txError('WRITE_FAILED', 'not_applied', true); }
+  let target: Awaited<ReturnType<typeof fs.open>> | undefined;
+  let source: Awaited<ReturnType<typeof fs.open>> | undefined;
+  let created = false, sizeBytes = 0;
+  const hash = createHash('sha256'), buffer = Buffer.allocUnsafe(64 * 1024);
+  try {
+    target = await ops.open(input.targetPath, 'wx'); created = true;
+    source = await ops.open(input.sourcePath, 'r');
+    for (;;) {
+      const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
+      if (!bytesRead) break;
+      sizeBytes += bytesRead;
+      if (sizeBytes > input.maxBytes) throw new Error('Source exceeds copy limit');
+      hash.update(buffer.subarray(0, bytesRead));
+      for (let offset = 0; offset < bytesRead;) {
+        const written = await target.write(buffer, offset, bytesRead - offset, null);
+        if (!written.bytesWritten) throw new Error('Source copy made no progress');
+        offset += written.bytesWritten;
+      }
+    }
+    if (sizeBytes < (input.minBytes ?? 1)) throw new Error('Source is empty');
+    await target.sync();
+    await source.close(); source = undefined;
+    await target.close(); target = undefined;
+  } catch (error) {
+    if (source) { try { await source.close(); } catch { /* Best effort. */ } }
+    if (target) { try { await target.close(); } catch { /* Best effort. */ } }
+    let cleaned = true;
+    if (created) { try { await ops.rm(input.targetPath); } catch { cleaned = false; } }
+    cleaned = await cleanupEmptyDirs(createdDirs, ops) && cleaned;
+    if (!created && (error as NodeJS.ErrnoException).code === 'EEXIST') return txError(input.alreadyExistsCode, 'not_applied', false);
+    return txError('WRITE_FAILED', cleaned ? 'not_applied' : 'partially_applied', cleaned);
+  }
+  const intendedSha = hash.digest('hex');
+  try {
+    const observed = await streamFileHash(input.targetPath, ops);
+    if (observed.sha256 !== intendedSha || observed.sizeBytes !== sizeBytes)
+      return txError('POST_WRITE_VERIFY_FAILED', 'unknown_needs_recheck', false, undefined, observed.sha256);
+    return { ok: true, appliedState: 'applied', retryable: false, sha256: observed.sha256, sizeBytes: observed.sizeBytes, warnings: [] };
   } catch { return txError('POST_WRITE_VERIFY_FAILED', 'unknown_needs_recheck', false); }
 }

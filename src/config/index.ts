@@ -12,7 +12,9 @@ const localConfigSchema = z.strictObject({
   exportRoots: z.array(rootSchema).optional(),
 });
 
-export const PROTECTED_INSTALL_PATHS = ['public', 'video-export', 'R2程序版本.json', 'webvideo-plus.json'] as const;
+export const PROTECTED_INSTALL_PATHS = [
+  'public', 'video-export', 'assets', 'lib', 'data/derivative-engines', 'data/templates', 'R2程序版本.json', 'webvideo-plus.json',
+] as const;
 
 export type ProjectRoot = { id: string; path: string; kind: 'collection' | 'project' };
 export type SharedAssetRoot = { id: string; path: string; libraryId?: string };

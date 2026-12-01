@@ -60,6 +60,12 @@ function validateRelative(input: string, permitParent: boolean): string {
   return parts.join(path.sep);
 }
 
+export function isSafeVisibleName(name: string): boolean {
+  return !!name && name !== '.' && name !== '..' && !name.startsWith('.')
+    && !/[\\/<>:"|?*\x00-\x1f]/.test(name) && !/[. ]$/.test(name)
+    && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
+}
+
 async function realDirectory(root: string, ops: FileOps): Promise<string> {
   try {
     const actual = await ops.realpath(root);
@@ -221,6 +227,30 @@ export function createPathAuthorizer(state: ConfigState) {
     if (!root) throw new PathSecurityError('Authorized root is not configured');
     return root;
   };
+  const installRoot = (): string => {
+    const root = requireConfig().installRoot;
+    if (!root) throw new PathSecurityError('Installation root is not configured');
+    return root;
+  };
+  const installDirectory = (relative: string, options: ResolveOptions = {}) =>
+    resolveToolInputPath(installRoot(), relative, { ...options, expectedType: 'directory', allowMissing: false, rejectSymlinkTarget: true });
+  const optionalInstallDirectory = async (relative: string, options: ResolveOptions = {}): Promise<string | undefined> => {
+    const candidate = path.join(installRoot(), ...relative.split('/'));
+    try { await (options.fileOps ?? defaultFileOps).lstat(candidate); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw new PathSecurityError('Installation directory cannot be inspected');
+    }
+    return installDirectory(relative, options);
+  };
+  const namedInstallDirectory = async (name: string, roots: readonly string[], options: ResolveOptions = {}): Promise<string> => {
+    if (!isSafeVisibleName(name)) throw new PathSecurityError('Invalid installation directory name');
+    for (const root of roots) {
+      const found = await optionalInstallDirectory(`${root}/${name}`, options);
+      if (found) return found;
+    }
+    throw new PathSecurityError('Installation directory does not exist');
+  };
   return {
     async projectRead(rootId: string, relativePath: string, options: ResolveOptions = {}) {
       return resolveToolInputPath(rootById(requireConfig().projectRoots, rootId).path, relativePath, { ...options, allowMissing: false });
@@ -287,6 +317,34 @@ export function createPathAuthorizer(state: ConfigState) {
       const root = requireConfig().installRoot;
       if (!root) throw new PathSecurityError('Installation root is not configured');
       return resolveToolInputPath(root, 'public/templates', { ...options, expectedType: 'directory', allowMissing: false });
+    },
+    async installOfficialTemplateDir(options: ResolveOptions = {}) {
+      return installDirectory('assets/templates/WebGAL_Template', options);
+    },
+    async installDefaultUiTemplateDir(options: ResolveOptions = {}) {
+      return installDirectory('assets/templates/WebGAL_Default_Template', options);
+    },
+    async installDerivativeEngineRootDirs(options: ResolveOptions = {}) {
+      const dirs: string[] = [];
+      for (const relative of ['data/derivative-engines', 'assets/templates/Derivative_Engine']) {
+        const found = await optionalInstallDirectory(relative, options);
+        if (found) dirs.push(found);
+      }
+      return dirs;
+    },
+    async installDerivativeEngineDir(name: string, options: ResolveOptions = {}) {
+      return namedInstallDirectory(name, ['data/derivative-engines', 'assets/templates/Derivative_Engine'], options);
+    },
+    async installUiTemplateRootDirs(options: ResolveOptions = {}) {
+      const dirs: string[] = [];
+      for (const relative of ['data/templates', 'public/templates']) {
+        const found = await optionalInstallDirectory(relative, options);
+        if (found) dirs.push(found);
+      }
+      return dirs;
+    },
+    async installUiTemplateDir(name: string, options: ResolveOptions = {}) {
+      return namedInstallDirectory(name, ['data/templates', 'public/templates'], options);
     },
     async sharedRead(rootId: string, relativePath: string, options: ResolveOptions = {}) {
       return resolveToolInputPath(rootById(requireConfig().sharedAssetRoots, rootId).path, relativePath, { ...options, allowMissing: false });

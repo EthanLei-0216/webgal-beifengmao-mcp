@@ -2,13 +2,13 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import * as z from 'zod/v4';
 import type { ConfigState } from '../config/index.js';
-import { createPathAuthorizer, resolveToolInputPath } from '../security/index.js';
+import { createPathAuthorizer, isSafeVisibleName, resolveToolInputPath } from '../security/index.js';
 import type { DiscoveryOptions } from './project-discovery.js';
 import { sceneProjectContext } from './project-context.js';
 import { businessError, structuredResult } from './results.js';
 import { isToolError, sharedState } from './shared-assets.js';
 
-const sources = ['character_map', 'anogo_actions', 'effect_presets', 'filter_presets', 'install_templates', 'project_presets'] as const;
+const sources = ['character_map', 'anogo_actions', 'effect_presets', 'filter_presets', 'install_templates', 'install_engines', 'project_presets'] as const;
 export const readLocalPresetsInputSchema = z.strictObject({
   source: z.enum(sources).describe('Static mapping or preset source'),
   projectId: z.string().min(1).optional().describe('Required only for project_presets'),
@@ -20,7 +20,8 @@ export const readLocalPresetsInputSchema = z.strictObject({
 const itemSchema = z.object({ id: z.string().optional(), primaryName: z.string().optional(), aliases: z.array(z.string()).optional(),
   motion: z.string().optional(), expression: z.string().optional(), name: z.string().optional(), category: z.string().optional(),
   code: z.string().optional(), source: z.string().optional(), appliesTo: z.string().optional(), effectCount: z.number().optional(), effects: z.array(z.unknown()).optional(),
-  directoryName: z.string().optional(), webgalVersion: z.string().optional(), mygoVersion: z.string().optional(), fontCount: z.number().optional(), fileExists: z.boolean().optional() });
+  directoryName: z.string().optional(), engineKey: z.string().optional(), sourceKind: z.enum(['official_template', 'derivative_engine']).optional(),
+  version: z.string().optional(), type: z.string().optional(), webgalVersion: z.string().optional(), mygoVersion: z.string().optional(), fontCount: z.number().optional(), fileExists: z.boolean().optional() });
 const templateSchema = z.object({ name: z.string().optional(), id: z.string().optional(), webgalVersion: z.string().optional(), mygoVersion: z.string().optional(), fontCount: z.number().optional() });
 export const readLocalPresetsOutputSchema = z.object({ source: z.enum(sources), sourceAvailable: z.boolean(), projectId: z.string().optional(), total: z.number(), offset: z.number(), limit: z.number(), truncated: z.boolean(), nextOffset: z.number().optional(),
   items: z.array(itemSchema), projectTemplate: templateSchema.optional(), warnings: z.array(z.string()) });
@@ -34,11 +35,11 @@ function sanitize(v: unknown): unknown {
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([key, value]) => [key, sanitize(value)]));
   return v;
 }
-async function readJson(file: string): Promise<unknown> {
+async function readJson(file: string, maxBytes = 4 * 1024 * 1024): Promise<unknown> {
   const info = await stat(file);
-  if (info.size > 4 * 1024 * 1024) throw new Error('File too large');
+  if (info.size > maxBytes) throw new Error('File too large');
   const raw = await readFile(file);
-  if (raw.length > 4 * 1024 * 1024) throw new Error('File too large');
+  if (raw.length > maxBytes) throw new Error('File too large');
   return JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, '')) as unknown;
 }
 function template(v: unknown) {
@@ -53,7 +54,7 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 function itemSortKey(row: Record<string, unknown>): string {
-  const parts = [row.id, row.directoryName, row.name, row.primaryName, row.motion, row.expression]
+  const parts = [row.engineKey, row.id, row.directoryName, row.name, row.primaryName, row.motion, row.expression]
     .filter((v): v is string => typeof v === 'string');
   if (Array.isArray(row.aliases)) parts.push(row.aliases.filter((v): v is string => typeof v === 'string').join(';'));
   return parts.join('\0');
@@ -132,20 +133,69 @@ export async function readLocalPresets(input: z.output<typeof readLocalPresetsIn
       : input.source === 'anogo_actions' ? 'WebVideoData/user-data/anogo-actions/actions.json' : 'video-export/browser/navigation-metadata.js';
     if (input.source === 'install_templates') {
       try {
-        const dir = await auth.installTemplatesDir();
-        const entries = (await readdir(dir, { withFileTypes: true }))
-          .filter((entry) => !entry.name.startsWith('.') && (entry.isDirectory() || entry.isSymbolicLink()))
-          .sort((a, b) => compareText(a.name, b.name));
-        for (const entry of entries) {
-          try {
-            const file = await resolveToolInputPath(dir, `${entry.name}/template.json`, { expectedType: 'file' });
-            items.push({ directoryName: entry.name, ...template(await readJson(file)) });
-          } catch { warnings.push(`Template ${entry.name} is missing, invalid, or unsafe`); }
+        const dirs = await auth.installUiTemplateRootDirs();
+        if (!dirs.length) { sourceAvailable = false; warnings.push('Install templates directory is missing'); }
+        const seen = new Set<string>();
+        for (const dir of dirs) {
+          const entries = (await readdir(dir, { withFileTypes: true })).filter((entry) => isSafeVisibleName(entry.name)
+            && (entry.isDirectory() || entry.isSymbolicLink())).sort((a, b) => compareText(a.name, b.name));
+          for (const entry of entries) {
+            const key = entry.name.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            try {
+              const file = await resolveToolInputPath(dir, `${entry.name}/template.json`, { expectedType: 'file', rejectSymlinkTarget: true });
+              items.push({ directoryName: entry.name, ...template(await readJson(file)) });
+            } catch { warnings.push(`Template ${entry.name} is missing, invalid, or unsafe`); }
+          }
         }
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || /does not exist/.test(String(error))) { sourceAvailable = false; warnings.push('Install templates directory is missing'); }
-        else return businessError('PRESET_PARSE_ERROR', 'Install templates directory cannot be read');
+        return businessError('PRESET_PARSE_ERROR', 'Install templates directory cannot be read');
       }
+    } else if (input.source === 'install_engines') {
+      let official = false;
+      try {
+        const dir = await auth.installOfficialTemplateDir();
+        official = true;
+        const file = await resolveToolInputPath(dir, 'webgal-engine.json', { expectedType: 'file', rejectSymlinkTarget: true });
+        const parsed = await readJson(file, 1024 * 1024);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid engine descriptor');
+        const data = parsed as Record<string, unknown>;
+        const id = safeText(data.id);
+        if (!id) throw new Error('Missing engine id');
+        items.push({ engineKey: 'official', sourceKind: 'official_template', directoryName: 'WebGAL_Template',
+          id, name: safeText(data.name), version: safeText(data.version),
+          webgalVersion: safeText(data.webgalVersion), type: safeText(data.type) });
+      } catch (error) {
+        if (official || !/does not exist/.test(String(error))) warnings.push('Official engine template is invalid or unsafe');
+      }
+      let dirs: string[] = [];
+      try { dirs = await auth.installDerivativeEngineRootDirs(); }
+      catch { warnings.push('Derivative engine directory is invalid or unsafe'); }
+      const seen = new Set<string>();
+      for (const dir of dirs) {
+        let entries;
+        try { entries = (await readdir(dir, { withFileTypes: true })).filter((entry) => isSafeVisibleName(entry.name)
+          && (entry.isDirectory() || entry.isSymbolicLink())).sort((a, b) => compareText(a.name, b.name)); }
+        catch { warnings.push('Derivative engine directory cannot be read'); continue; }
+        for (const entry of entries) {
+          const key = entry.name.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          try {
+            const file = await resolveToolInputPath(dir, `${entry.name}/webgal-engine.json`, { expectedType: 'file', rejectSymlinkTarget: true });
+            const parsed = await readJson(file, 1024 * 1024);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid engine descriptor');
+            const data = parsed as Record<string, unknown>;
+            const id = safeText(data.id);
+            if (!id) throw new Error('Missing engine id');
+            items.push({ engineKey: entry.name, sourceKind: 'derivative_engine', directoryName: entry.name,
+              id, name: safeText(data.name), version: safeText(data.version),
+              webgalVersion: safeText(data.webgalVersion), type: safeText(data.type) });
+          } catch { warnings.push(`Engine ${entry.name} is missing, invalid, or unsafe`); }
+        }
+      }
+      if (!official && !dirs.length) { sourceAvailable = false; warnings.push('Install engine directories are missing'); }
     } else {
       try {
         const file = await auth.installRead(sourceFile);

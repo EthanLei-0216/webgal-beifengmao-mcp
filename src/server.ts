@@ -25,6 +25,8 @@ import { commitScenePatch, commitScenePatchInputSchema, commitScenePatchOutputSc
 import { listBackups, listBackupsInputSchema, listBackupsOutputSchema,
   previewRestoreDiff, previewRestoreDiffInputSchema, previewRestoreDiffOutputSchema,
   restoreBackup, restoreBackupInputSchema, restoreBackupOutputSchema } from './tools/backups.js';
+import { createProject, createProjectInputSchema, createProjectOutputSchema } from './tools/project-creation.js';
+import { uploadAsset, uploadAssetInputSchema, uploadAssetOutputSchema } from './tools/asset-writing.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -127,7 +129,7 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('inspect_model', { description: 'Inspect a saved Live2D or MyGO aggregate model and bounded local dependencies without contacting the editor.',
     inputSchema: inspectModelInputSchema, outputSchema: inspectModelOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => inspectModel(input, discoveryOptions));
-  server.registerTool('read_local_presets', { description: 'Read static mappings, bundled presets, templates, and project animation metadata from authorized local files.',
+  server.registerTool('read_local_presets', { description: 'Read static mappings, bundled presets, installed engines and UI templates, and project animation metadata from authorized local files.',
     inputSchema: readLocalPresetsInputSchema, outputSchema: readLocalPresetsOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => readLocalPresets(input, discoveryOptions));
 
@@ -169,6 +171,13 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('restore_backup', { description: 'Restore one scene or config backup after offline and current SHA-256 checks; snapshot the current file before replacement. Does not restore multi-file backup kinds.',
     inputSchema: restoreBackupInputSchema, outputSchema: restoreBackupOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => restoreBackup(input, discoveryOptions));
+
+  server.registerTool('create_project', { description: 'Create a new WebGAL project offline inside an authorized collection project root from installed official or derivative templates, with staging, cleanup on failure, and post-write verification. Does not overwrite existing projects, contact running services, or modify installRoot.',
+    inputSchema: createProjectInputSchema, outputSchema: createProjectOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => createProject(input, discoveryOptions));
+  server.registerTool('upload_asset', { description: 'Write one new asset file offline into game/<category>/ of an authorized WebGAL project from an authorized shared/project file or bounded inline content, with readback SHA-256 verification. Does not overwrite existing assets, edit scenes/config/animationTable.json, or verify media playback or multi-file model completeness.',
+    inputSchema: uploadAssetInputSchema, outputSchema: uploadAssetOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => uploadAsset(input, discoveryOptions));
 
   return server;
 }
