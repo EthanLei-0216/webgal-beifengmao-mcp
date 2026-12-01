@@ -162,7 +162,7 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('update_config', { description: 'Update selected saved config keys after offline and SHA-256 checks; preserve formatting, create a backup, and verify disk bytes. Does not change unsaved editor settings.',
     inputSchema: updateConfigInputSchema, outputSchema: updateConfigOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => updateConfig(input, discoveryOptions));
-  server.registerTool('list_backups', { description: 'List paged WebVideo+ single-file backup metadata, including native and MCP backups. Does not include backup text or modify files.',
+  server.registerTool('list_backups', { description: 'List paged WebVideo+ single-file backup metadata, including native and MCP backups. Invalid or cross-project entries are counted in invalidCount and omitted unless includeInvalid is true. Does not include backup text or modify files.',
     inputSchema: listBackupsInputSchema, outputSchema: listBackupsOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => listBackups(input, discoveryOptions));
   server.registerTool('preview_restore_diff', { description: 'Preview a saved backup against the current disk file with paged line differences and static diagnostics. Does not restore or modify files.',
