@@ -8,6 +8,7 @@ import { createPathAuthorizer, PathSecurityError, resolveToolInputPath, type Res
 export type LocalHttpErrorCode =
   | 'INSTALL_ROOT_UNCONFIGURED'
   | 'SERVICE_NOT_RUNNING'
+  | 'TERRE_NOT_RUNNING'
   | 'DISCOVERY_INVALID'
   | 'TARGET_URL_REJECTED'
   | 'ROUTE_NOT_ALLOWED'
@@ -70,6 +71,11 @@ export type ServiceGamesRootBinding = {
   readonly serviceId: string;
   readonly serviceVersion: string;
   readonly liveCrossChecked: boolean;
+};
+
+export type TerrePreviewTarget = ServiceGamesRootBinding & {
+  readonly wsUrl: string;
+  readonly port: number;
 };
 
 export type LocalHttpClientOptions = {
@@ -176,8 +182,10 @@ export function sanitizeLocalHttpText(text: string, secrets: readonly string[] =
   clean = clean
     .replace(/\bBearer\s+[^\s"',;}\]]+/gi, 'Bearer [REDACTED]')
     .replace(/Authorization\s*:\s*[^\r\n]+/gi, 'Authorization: [REDACTED]')
+    .replace(/\b[a-fA-F0-9]{40,256}\b/g, '[REDACTED]')
     .replace(/\\\\[^\s"'`<>|;]+/g, '[local-path]')
-    .replace(/[A-Za-z]:[\\/][^\s"'`<>|;]+/g, '[local-path]');
+    .replace(/[A-Za-z]:[\\/][^\s"'`<>|;]+/g, '[local-path]')
+    .replace(/(?<![A-Za-z0-9_.:/])\/(?:Users|home|tmp|var|etc|opt|private|mnt|srv|root|proc|sys|dev|Volumes|Applications|Library|System)\/[^\s"'`<>|;]+/g, '[local-path]');
   return clean;
 }
 
@@ -231,6 +239,21 @@ export function validateLocalServiceBaseUrl(rawUrl: unknown): { origin: string; 
     throw new LocalHttpError('TARGET_URL_REJECTED', 'Service baseUrl failed normalized loopback validation');
   }
   return { origin: `http://127.0.0.1:${port}`, port };
+}
+
+/** Terre may advertise localhost, but the connection always uses literal IPv4 loopback. */
+export function validateTerrePreviewUrl(rawUrl: unknown): { port: number; origin: string } {
+  if (typeof rawUrl !== 'string') throw new LocalHttpError('TARGET_URL_REJECTED', 'Terre URL must be a string');
+  const match = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d{1,5})\/?$/.exec(rawUrl);
+  if (!match) throw new LocalHttpError('TARGET_URL_REJECTED', 'Terre URL must be a plain loopback HTTP origin');
+  const port = Number(match[1]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new LocalHttpError('TARGET_URL_REJECTED', 'Terre port is invalid');
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(parsed.hostname)
+    || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
+    throw new LocalHttpError('TARGET_URL_REJECTED', 'Terre URL failed loopback validation');
+  }
+  return { port, origin: `http://127.0.0.1:${port}` };
 }
 
 /** Enforce strict route allowlist so tool callers cannot inject arbitrary paths, queries, or host-management routes. */
@@ -526,6 +549,7 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
     discovery: WebVideoDiscovery;
     health: ServiceHealth;
     effectiveReal: string;
+    matchedSession: Record<string, unknown>;
   }> {
     if (configState.status !== 'configured' || !configState.config.installRoot) {
       throw new LocalHttpError('INSTALL_ROOT_UNCONFIGURED', 'installRoot and projectRoots must be configured before binding checks');
@@ -604,7 +628,7 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
         'Running WebVideo+ service gamesRoot diverges from Terre detected games directory; refusing HTTP service operation',
       );
     }
-    return { discovery, health, effectiveReal };
+    return { discovery, health, effectiveReal, matchedSession };
   }
 
   /** Verify that a configured collection projectRoot physically matches the running service's effective gamesRoot (for project creation). */
@@ -630,10 +654,10 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
    * 3. Physically equals dirname(projectDir) for the authorized MCP projectId,
    * 4. Optionally cross-checks live /api/authoring/read against local disk bytes.
    */
-  async function verifyProjectGamesRootBinding(
+  async function verifyProjectGamesRootBindingWithSession(
     projectId: string,
     opts: { liveCrossCheck?: boolean } = {},
-  ): Promise<ServiceGamesRootBinding> {
+  ): Promise<{ binding: ServiceGamesRootBinding; matchedSession: Awaited<ReturnType<typeof resolveVerifiedServiceGamesRoot>>['matchedSession'] }> {
     if (configState.status !== 'configured' || !configState.config.installRoot) {
       throw new LocalHttpError('INSTALL_ROOT_UNCONFIGURED', 'installRoot and projectRoots must be configured before binding checks');
     }
@@ -654,7 +678,7 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
       throw new LocalHttpError('GAMES_ROOT_MISMATCH', 'Project directory does not exist or is not authorized');
     }
 
-    const { discovery, health, effectiveReal } = await resolveVerifiedServiceGamesRoot();
+    const { discovery, health, effectiveReal, matchedSession } = await resolveVerifiedServiceGamesRoot();
     const projectParent = path.dirname(projectDir);
     if (!samePath(projectParent, effectiveReal)) {
       throw new LocalHttpError(
@@ -707,13 +731,59 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
     }
 
     return {
-      bound: true,
-      projectId,
-      gameDir,
-      serviceId: health.serviceId,
-      serviceVersion: health.version,
-      liveCrossChecked,
+      binding: {
+        bound: true,
+        projectId,
+        gameDir,
+        serviceId: health.serviceId,
+        serviceVersion: health.version,
+        liveCrossChecked,
+      },
+      matchedSession,
     };
+  }
+
+  async function verifyProjectGamesRootBinding(
+    projectId: string,
+    opts: { liveCrossCheck?: boolean } = {},
+  ): Promise<ServiceGamesRootBinding> {
+    return (await verifyProjectGamesRootBindingWithSession(projectId, opts)).binding;
+  }
+
+  async function resolveVerifiedTerrePreviewTarget(projectId: string): Promise<TerrePreviewTarget> {
+    const { binding, matchedSession } = await verifyProjectGamesRootBindingWithSession(projectId);
+    if (matchedSession.terreUrl === undefined || matchedSession.terreUrl === null || matchedSession.terreUrl === '') {
+      throw new LocalHttpError('TERRE_NOT_RUNNING', 'Verified runtime session does not advertise a running Terre preview');
+    }
+    const { port, origin } = validateTerrePreviewUrl(matchedSession.terreUrl);
+    if (matchedSession.instanceId !== undefined) {
+      const instanceId = matchedSession.instanceId;
+      if (typeof instanceId !== 'string' || !instanceId || instanceId.length > 256) {
+        throw new LocalHttpError('SERVICE_IDENTITY_MISMATCH', 'Terre instance identity is invalid');
+      }
+      let response: Response;
+      try {
+        response = await fetchImpl(`${origin}/assets/video-export-instance.json`, {
+          method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
+          headers: { Accept: 'application/json' },
+        });
+      } catch {
+        throw new LocalHttpError('SERVICE_UNREACHABLE', 'Terre instance identity endpoint could not be reached');
+      }
+      if (response.status >= 300 && response.status < 400) {
+        throw new LocalHttpError('REDIRECT_REJECTED', 'Terre instance identity endpoint redirected');
+      }
+      if (response.status < 200 || response.status >= 300) {
+        throw new LocalHttpError('SERVICE_UNREACHABLE', 'Terre instance identity endpoint is unavailable');
+      }
+      let identity: Record<string, unknown> | undefined;
+      try { identity = asObject(JSON.parse(await readBoundedText(response, MAX_DISCOVERY_BYTES))); }
+      catch { /* Mismatch below. */ }
+      if (identity?.id !== instanceId) {
+        throw new LocalHttpError('SERVICE_IDENTITY_MISMATCH', 'Terre instance identity does not match the verified runtime session');
+      }
+    }
+    return { ...binding, wsUrl: `ws://127.0.0.1:${port}/api/webgalsync`, port };
   }
 
   return {
@@ -721,5 +791,6 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
     requestJson,
     verifyRootGamesRootBinding,
     verifyProjectGamesRootBinding,
+    resolveVerifiedTerrePreviewTarget,
   };
 }

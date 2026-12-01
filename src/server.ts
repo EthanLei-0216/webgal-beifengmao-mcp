@@ -27,6 +27,8 @@ import { listBackups, listBackupsInputSchema, listBackupsOutputSchema,
   restoreBackup, restoreBackupInputSchema, restoreBackupOutputSchema } from './tools/backups.js';
 import { createProject, createProjectInputSchema, createProjectOutputSchema } from './tools/project-creation.js';
 import { uploadAsset, uploadAssetInputSchema, uploadAssetOutputSchema } from './tools/asset-writing.js';
+import { syncEditorPreview, syncEditorPreviewInputSchema, syncEditorPreviewOutputSchema } from './tools/preview-sync.js';
+import { verifyScenePlayback, verifyScenePlaybackInputSchema, verifyScenePlaybackOutputSchema } from './tools/playback-verification.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -178,6 +180,13 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('upload_asset', { description: 'Write one new asset file offline into game/<category>/ of an authorized WebGAL project from an authorized shared/project file or bounded inline content, with readback SHA-256 verification. Does not overwrite existing assets, edit scenes/config/animationTable.json, or verify media playback or multi-file model completeness.',
     inputSchema: uploadAssetInputSchema, outputSchema: uploadAssetOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => uploadAsset(input, discoveryOptions));
+
+  server.registerTool('sync_editor_preview', { description: 'Synchronize an already running Terre embedded preview to a statement in a saved scene through its verified local WebSocket, and return the committed stage snapshot. Does not start Terre, capture screenshots, test interaction or audio, or edit files; use verify_scene_playback for isolated visual evidence.',
+    inputSchema: syncEditorPreviewInputSchema, outputSchema: syncEditorPreviewOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => syncEditorPreview(input, discoveryOptions));
+  server.registerTool('verify_scene_playback', { description: 'Run a saved scene forward in a fresh isolated read-only player and return bounded screenshots, runtime errors and WebGL diagnostics, and declared/committed/effective stage comparisons. Does not edit project or install files or read unsaved Terre buffers; Stage 6.1 does not test manual/AUTO cycles or perceptual audio.',
+    inputSchema: verifyScenePlaybackInputSchema, outputSchema: verifyScenePlaybackOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } }, async (input) => verifyScenePlayback(input, discoveryOptions));
 
   return server;
 }

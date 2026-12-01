@@ -57,13 +57,13 @@ async function fixture(t) {
   return { base, collection, install, official, derivative, options, create, configPath };
 }
 
-test('stdio advertises 26 tools and exact new contracts with paired structured JSON', async (t) => {
+test('stdio advertises 28 tools and exact new contracts with paired structured JSON', async (t) => {
   const f = await fixture(t), client = new Client({ name: 'project-create-test', version: '1.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(repo, 'dist', 'index.js')],
     cwd: repo, env: { ...process.env, WEBGAL_MCP_CONFIG: f.configPath } }));
   try {
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 26);
+    assert.equal(tools.length, 28);
     for (const name of ['create_project', 'upload_asset']) {
       const tool = tools.find((item) => item.name === name);
       assert.ok(tool, name);

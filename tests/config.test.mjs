@@ -115,3 +115,22 @@ test('client roots only narrow local roots, reject out-of-scope or relative path
   // Overlapping client roots covering the same local root are deduplicated.
   assert.deepEqual(intersectClientRoots([local[0]], [{ path: dir }, { path: first }]), [local[0]]);
 });
+
+test('previewBrowserPath accepts an existing allowed executable and rejects unsafe paths', async (t) => {
+  const { dir, first, configPath } = await fixture(t);
+  const allowedName = process.platform === 'win32' ? 'msedge.exe' : 'msedge';
+  const browserFile = path.join(dir, allowedName);
+  const wrongFile = path.join(dir, process.platform === 'win32' ? 'browser.exe' : 'browser');
+  const save = (previewBrowserPath) => writeFile(configPath, JSON.stringify({
+    projectRoots: [{ id: 'main', path: first, kind: 'project' }], previewBrowserPath,
+  }));
+  await writeFile(browserFile, 'fixture');
+  await writeFile(wrongFile, 'fixture');
+  await save(browserFile);
+  assert.equal((await loadLocalConfig({ configPath, env: {} })).config.previewBrowserPath, browserFile);
+  for (const invalid of [allowedName, first, path.join(dir, 'missing', allowedName), wrongFile]) {
+    await save(invalid);
+    await assert.rejects(loadLocalConfig({ configPath, env: {} }), (error) =>
+      error instanceof ConfigError && !error.message.includes(dir));
+  }
+});

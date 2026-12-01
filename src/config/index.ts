@@ -8,6 +8,7 @@ const rootSchema = z.strictObject({ id: idSchema, path: z.string().min(1) });
 const localConfigSchema = z.strictObject({
   projectRoots: z.array(rootSchema.extend({ kind: z.enum(['collection', 'project']) })).min(1),
   installRoot: z.string().min(1).optional(),
+  previewBrowserPath: z.string().min(1).optional(),
   sharedAssetRoots: z.array(rootSchema.extend({ libraryId: idSchema.optional() })).optional(),
   exportRoots: z.array(rootSchema).optional(),
 });
@@ -22,6 +23,7 @@ export type ExportRoot = { id: string; path: string };
 export type LocalConfig = {
   projectRoots: ProjectRoot[];
   installRoot?: string;
+  previewBrowserPath?: string;
   sharedAssetRoots: SharedAssetRoot[];
   exportRoots: ExportRoot[];
 };
@@ -43,6 +45,22 @@ async function directoryRealPath(input: string): Promise<string> {
   } catch (error) {
     if (error instanceof ConfigError) throw error;
     throw new ConfigError('Configured root does not exist or cannot be accessed');
+  }
+}
+
+async function browserRealPath(input: string): Promise<string> {
+  if (!path.isAbsolute(input)) throw new ConfigError('Configured preview browser must have an absolute path');
+  const allowed = process.platform === 'win32'
+    ? new Set(['msedge.exe', 'chrome.exe', 'chromium.exe'])
+    : new Set(['msedge', 'google-chrome', 'chromium']);
+  try {
+    const resolved = await realpath(input);
+    const name = process.platform === 'win32' ? path.basename(resolved).toLowerCase() : path.basename(resolved);
+    if (!(await stat(resolved)).isFile() || !allowed.has(name)) throw new ConfigError('Configured preview browser is not an allowed executable file');
+    return path.normalize(resolved);
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    throw new ConfigError('Configured preview browser is unavailable');
   }
 }
 
@@ -98,6 +116,7 @@ export async function loadLocalConfig(
   const libraryIds = (raw.sharedAssetRoots ?? []).flatMap((r) => (r.libraryId ? [r.libraryId] : []));
   if (new Set(libraryIds).size !== libraryIds.length) throw new ConfigError('Configured library IDs must be unique');
   const installRoot = raw.installRoot ? await directoryRealPath(raw.installRoot) : undefined;
+  const previewBrowserPath = raw.previewBrowserPath ? await browserRealPath(raw.previewBrowserPath) : undefined;
   const projectRoots = await Promise.all(raw.projectRoots.map(async (r) => ({ ...r, path: await directoryRealPath(r.path) })));
   if (installRoot) {
     for (const root of projectRoots) {
@@ -114,7 +133,7 @@ export async function loadLocalConfig(
   }
   const sharedAssetRoots = await Promise.all((raw.sharedAssetRoots ?? []).map(async (r) => ({ ...r, path: await directoryRealPath(r.path) })));
   const exportRoots = await Promise.all((raw.exportRoots ?? []).map(async (r) => ({ ...r, path: await directoryRealPath(r.path) })));
-  return { status: 'configured', config: { projectRoots, installRoot, sharedAssetRoots, exportRoots } };
+  return { status: 'configured', config: { projectRoots, installRoot, previewBrowserPath, sharedAssetRoots, exportRoots } };
 }
 
 function validRelativeProjectDir(value: string): string {
