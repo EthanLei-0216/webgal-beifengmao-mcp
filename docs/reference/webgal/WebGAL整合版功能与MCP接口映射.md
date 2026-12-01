@@ -255,6 +255,10 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
   - 官方 4.6.4 与 MyGO 3.2.1 在全新浏览器上下文且 `config.txt` 未设 `Default_Language` 时，会因 `localStorage.getItem("lang")` 为空而渲染全屏 `_langSelect_` 语言选择遮罩；隔离上下文启动前预置 `localStorage['lang'] = '0'`（对应 `zhCn`）可无侵入避免遮罩阻断操作。
   - `.html-body__title-enter` 落地页点击后经 `hideDelay = 2000ms` 才 `display: none`；启用 `game/template/UI/Title/title.scss` 的工程会将 `Title_button*` 替换为 Emotion 哈希类名（`css-*`），双引擎通用的稳定结构选择器为 `.title__enter-game-target + div > div > div`。
   - 官方 `WebGAL_Template/index.html` 启动时默认探测可选未打包的 `lib/live2d.min.js` 与 `lib/live2dcubismcore.min.js`（产生 2 条可选 404）；MyGO Live2D 模型合法引用 `game/figure/` 下的 `.compat/` 与 `.mtn_exp/` 目录；`R2程序版本.json` 记录 `QA-05` 为“恢复口型旧行为，接受预览嘴型问题，不再修复”，`QA-39` 为“后文动作可能残留在前文预览”。
+- **阶段 6.2 交互控制、音频元素、随包 `ffprobe` 与关键帧时间轴实测补充（2026-12-01）**：
+  - **AUTO 控制与 `filmMode` 边界**：双引擎底部控制栏均挂载固定 ID `#Button_ControlPanel_auto`（由 `isAuto` setter 同步切换 `button_on`/`singleButton` 类名），默认 `autoSpeed = 50` 对应每句等待约 `1000 ms` + `100 ms` 轮询；但底部控制栏仅在 `showTextBox && enableFilm === ""` 时挂载。MyGO 3.2.1 另提供 `KeyA` 快捷键（在 `filmMode:enable` 下仍可用）；实机证实 `#FullScreenClick` 取消 AUTO 时会实时更新 `window.BeifengShortcuts.status().auto` 为 `false`，但**不会刷新** `document.documentElement.dataset.bftShortcut`，因此探针须优先调用实时 `BeifengShortcuts.status()`。官方 4.6.4 无 `KeyA` 快捷键。
+  - **音频元素与随包 `ffprobe.exe`**：BGM（`#currentBgm`）与语音（`#currentVocal`）常驻 DOM，空占位 `<audio src="">` 在浏览器 `.src` 上会反射当前页 `/index.html` 且带 `mediaErrorCode: 4`（需以原始 `getAttribute('src')` 过滤）；点击按钮时的内置 `uiSe` 使用 `data:audio/...` URL；`playEffect`（对应 `game/vocal/`）则动态创建不挂载 DOM 的 `document.createElement("audio")` 并直接 `.play()`，需经被动只读 `HTMLMediaElement.prototype.play` 观测器捕获。整合版内置只读 `video-export/bin/ffprobe.exe`，可零外部依赖解析音频流编码、采样率、声道与时长（调用方须剥离 `format.filename`）。
+  - **关键帧累计时间轴**：`game/animation/*.json`（如 `shake.json`、`move-front-and-back.json`）、`setTempAnimation` 与 `setTransform` 采用累计时长 `t_m = sum_{j=0..m} frames[j].duration`（`ease` 定义在段终点帧）；MyGO `setCamera` 采用 `points[1..8]` 累计段时长，运行时注册于 `PIXIapp.stageAnimations` 的项以 `key: "camera:<target>"` + `targetKey: "<target>"` 标识。
 
 ## 5. 可调用能力与 Agent 工作流的边界
 
