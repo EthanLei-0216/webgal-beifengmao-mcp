@@ -242,6 +242,20 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
   - **阶段 5.2 定向核实补充（2026-12-01）**：实测统计 `assets/templates/WebGAL_Template` 全量 67 文件 / 64.86 MB；`data/derivative-engines/MyGO_v3.2.1` 运行壳+动画+模板约 103 文件 / 226.29 MB，而 `game/background`（1,358 文件 / 1.11 GB）+ `game/figure`（45,522 文件 / 3.46 GB）合计 46,880 文件 / ~4.58 GB。核查 `ProjectResources.cs` 与 `public/assets/webvideo-plus-a5e50669034d.js` 确认：Terre 创建对话框默认 `ignoreTemplate: true`（保留引擎自带 `game/template/`）；`ProjectResources.cs:65` 对官方模板空白创建省略壳复制会导致缺少 `webgal-engine.json`/`index.html`，`ProjectResources.cs:81` 在 `skipAssets: true` 时同步清空 `Title_img`/`Title_bgm`/`Game_Logo`，而 `mountEngine`/`shareEngineAssets` 会写安装目录注册表；Terre 资源树向 `game/animation/` 上传后会额外调用 `POST /api/manageGame/updateAnimationTable` 刷新 `animationTable.json`。据此 MCP 阶段 5.2 的 `create_project` 与 `upload_asset` 采用离线受控实现（保留运行壳、默认 `skipAssets: true`、2,000 文件 / 512 MiB 同步门禁、不静默修改 `animationTable.json` 或安装目录）。
   - `POST /api/timing` 支持 `requestId` 幂等去重（异体冲突 `400`），通过自带 WebView2 独立运行多场景耗时分析（约 `9 s`），副作用仅写 `stateDir/jobs/<id>/` 并自动清理 `workDir`，不修改剧本也不自动写 `authoring.json`；`GET /api/timing/{id}` 输出的 `storyTimeline.scenes[]` 与阶段 4.2 `read_cached_timing` 实机交叉验证完全一致（`fresh_match`）。
 
+### 阶段 6.1 预览同步通道与双引擎实机运行时实测补充（2026-12-01）
+
+- **Terre 嵌入预览同步通道（`webgal-editor-preview-sync.v1`）**：
+  - 编辑器预览与播放器通过回环 WebSocket `/api/webgalsync`（子协议 `webgal-editor-preview-sync.v1`）通信，封包分为 `request` / `response` / `error` / `event` 四类，播放器就绪时先发 `session.register-preview` 与 `preview.ready.updated`（`{ ready: true }`）。
+  - **异步落定与 `stopBeforeTarget` 停点**：官方 4.6.4 与 MyGO 3.2.1 的 `preview.command.sync-scene` 处理器均立即返回 `{}`，随后异步读取场景并推进，完成后发出 `stage.snapshot.updated`（超时发 `preview.event.fast-preview-timeout`）；调用方必须等待对应 `stage.snapshot.updated` 而不能把 `{}` 响应当作已到位。MyGO 3.2.1 独有的 `stopBeforeTarget: true` 在源码中计算停点为 `Math.max(0, sentenceId - 1)`（停在目标句执行前）。
+  - **工程一致性边界**：Terre 的 `runtime-session.json` + `/assets/video-export-instance.json` 可核验服务端 `gamesRoot` 与进程实例一致，但 WebSocket 协议本身无法确认浏览器预览窗口当前打开的是哪个工程，因此 `sync_editor_preview` 须保持 `targetWindowProjectVerified: false` 并显式提示 `QA-39`。
+- **真实引擎 `stageState` 与 PIXI / 扩展运行时探针**：
+  - `stage.snapshot.updated` 携带的真实 `stageState` 中：`bgName` 与 `freeFigure[].name` 含 `./game/<category>/` 前缀；`freeFigure[].basePosition` 为位置字符串（如 `"center"`）；背景音位于 `bgm.src`、语音位于 `playVocal`；电影模式 `enableFilm` 为字符串（关闭为空串、开启如 `"enable"`）；Live2D 动作与表情为单数字段 `live2dMotion`、`live2dExpression`。
+  - 真实运行时 `window.WebGALCamera.status()` 与 `window.HermesLighting.status()` 均为**函数**而非纯对象；`PIXIapp.stageAnimations` 为 `{ key, targetKey, animationObject }[]` 数组，`PIXIapp.lockTransformTarget` 为 `string[]` 目标名数组；MyGO Live2D 实例挂载于 `figureObject.pixiContainer.children`（含 `internalModel.motionManager` / `expressionManager` 与对象型 `__bftSelectionError: { kind, value, message }`）。
+- **隔离无头浏览器实机渲染与首屏边界**：
+  - 官方 4.6.4 与 MyGO 3.2.1 在全新浏览器上下文且 `config.txt` 未设 `Default_Language` 时，会因 `localStorage.getItem("lang")` 为空而渲染全屏 `_langSelect_` 语言选择遮罩；隔离上下文启动前预置 `localStorage['lang'] = '0'`（对应 `zhCn`）可无侵入避免遮罩阻断操作。
+  - `.html-body__title-enter` 落地页点击后经 `hideDelay = 2000ms` 才 `display: none`；启用 `game/template/UI/Title/title.scss` 的工程会将 `Title_button*` 替换为 Emotion 哈希类名（`css-*`），双引擎通用的稳定结构选择器为 `.title__enter-game-target + div > div > div`。
+  - 官方 `WebGAL_Template/index.html` 启动时默认探测可选未打包的 `lib/live2d.min.js` 与 `lib/live2dcubismcore.min.js`（产生 2 条可选 404）；MyGO Live2D 模型合法引用 `game/figure/` 下的 `.compat/` 与 `.mtn_exp/` 目录；`R2程序版本.json` 记录 `QA-05` 为“恢复口型旧行为，接受预览嘴型问题，不再修复”，`QA-39` 为“后文动作可能残留在前文预览”。
+
 ## 5. 可调用能力与 Agent 工作流的边界
 
 ### 5.1 MCP 应暴露为可调用能力的数据动作
