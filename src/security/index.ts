@@ -313,6 +313,11 @@ export function createPathAuthorizer(state: ConfigState) {
       if (!installReadAllowlist.has(normalized)) throw new PathSecurityError('Installation file is not on the read allowlist');
       return resolveToolInputPath(root, normalized, { ...options, expectedType: 'file', allowMissing: false });
     },
+    async installFfprobePath(options: ResolveOptions = {}) {
+      return resolveToolInputPath(installRoot(), 'video-export/bin/ffprobe.exe', {
+        ...options, expectedType: 'file', allowMissing: false, rejectSymlinkTarget: true,
+      });
+    },
     async installTemplatesDir(options: ResolveOptions = {}) {
       const root = requireConfig().installRoot;
       if (!root) throw new PathSecurityError('Installation root is not configured');

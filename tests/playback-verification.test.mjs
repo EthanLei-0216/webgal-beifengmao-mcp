@@ -10,7 +10,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import WebSocket from 'ws';
 import { startPreviewServer } from '../dist/preview/preview-server.js';
 import { EDITOR_PREVIEW_SUBPROTOCOL } from '../dist/preview/protocol.js';
-import { collectEffectiveStageProbe, isAllowedBrowserRequest, isAllowedBrowserWebSocket } from '../dist/preview/browser-session.js';
+import { collectAudioTelemetry, collectAutoControlState, collectEffectiveStageProbe,
+  isAllowedBrowserRequest, isAllowedBrowserWebSocket } from '../dist/preview/browser-session.js';
 import { verifyScenePlayback, verifyScenePlaybackInputSchema } from '../dist/tools/playback-verification.js';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -340,4 +341,209 @@ test('invalid line order, missing shell, missing browser, timeout cleanup, and a
     assert.ok(!JSON.stringify(result).includes(f.dir));
     assert.ok(!JSON.stringify(result).includes(token));
   }
+});
+
+test('multi-offset samples attribute keyframe intervals and share the screenshot budget', { timeout: 20000 }, async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.project, 'game', 'animation'), { recursive: true });
+  await writeFile(path.join(f.project, 'game', 'animation', 'shake.json'), JSON.stringify([
+    { position: { x: 0, y: 0 }, duration: 0 }, { position: { x: 100, y: 0 }, duration: 1000, ease: 'easeInOut' },
+  ]));
+  await writeFile(path.join(f.project, 'game', 'scene', 'start.txt'),
+    'setAnimation:shake -target=fig-center -next\nAlice:One;\nAlice:Two;\nAlice:Three;\nAlice:Four;\nAlice:Five;\n');
+  const result = await stdioCall(f, 'success', { projectId: 'games/demo', targetLines: [2, 3],
+    sampleOffsetsMs: [0, 30, 60], maxScreenshots: 2, imageFormat: 'png' });
+  assert.equal(result.isError, undefined, JSON.stringify(result.content));
+  const data = result.structuredContent;
+  assert.deepEqual(data.samples.map((sample) => sample.label), [
+    'line-2@0ms', 'line-2@30ms', 'line-2@60ms', 'line-3@0ms', 'line-3@30ms', 'line-3@60ms',
+  ]);
+  assert.deepEqual(data.samples.map((sample) => sample.offsetMs), [0, 30, 60, 0, 30, 60]);
+  assert.ok(data.samples.every((sample) => sample.actualElapsedMs >= 0));
+  assert.equal(data.samples[0].keyframeAttribution[0].sourceCommand, 'setAnimation');
+  assert.equal(data.samples[0].keyframeAttribution[0].animationFile, 'game/animation/shake.json');
+  assert.equal(data.samples[0].keyframeAttribution[0].runtimeAnimationActive, true);
+  assert.equal(data.layers.evidence.visual.screenshots.length, 2);
+  assert.deepEqual(data.layers.evidence.visual.screenshots.map((s) => s.sampleIndex), [0, 1]);
+  assert.equal(data.layers.evidence.visual.imagesTruncated, true);
+  assert.equal(result.content.filter((item) => item.type === 'image').length, 2);
+  assert.ok(!JSON.stringify(result).includes(f.dir));
+
+  for (const args of [
+    { targetLines: [2], sampleOffsetsMs: [30, 20] },
+    { targetLines: [1, 2, 3, 4, 5], sampleOffsetsMs: [0, 30, 60] },
+  ]) {
+    const invalid = await stdioCall(f, 'success', { projectId: 'games/demo', ...args });
+    assert.equal(invalid.isError, true);
+    assert.equal(JSON.parse(invalid.content[0].text).errorCode, 'INVALID_ARGUMENTS');
+  }
+});
+
+test('manual advance reports forward progress, scene end, and a stalled click', { timeout: 20000 }, async (t) => {
+  const f = await fixture(t);
+  await writeFile(path.join(f.project, 'game', 'scene', 'start.txt'), 'Alice:One;\nAlice:Two;\nAlice:Three;\nAlice:Four;\n');
+  const checks = { manualAdvance: true };
+  const advanced = (await stdioCall(f, 'success', { projectId: 'games/demo', targetLines: [1], checks,
+    includeImages: false })).structuredContent;
+  assert.equal(advanced.layers.evidence.manualAdvance.status, 'verified');
+  assert.ok(advanced.layers.evidence.manualAdvance.afterSentenceId > advanced.layers.evidence.manualAdvance.beforeSentenceId);
+  const ended = (await stdioCall(f, 'success', { projectId: 'games/demo', targetLines: [4], checks,
+    includeImages: false })).structuredContent;
+  assert.equal(ended.layers.evidence.manualAdvance.status, 'unverified');
+  assert.equal(ended.layers.evidence.manualAdvance.reasonCode, 'NO_REMAINING_STATEMENTS');
+  const stalled = (await stdioCall(f, 'manual_stalled', { projectId: 'games/demo', targetLines: [1], checks,
+    entryMode: 'fresh_jump_with_preroll', preRollStatements: 0, includeImages: false })).structuredContent;
+  assert.equal(stalled.layers.evidence.manualAdvance.status, 'failed');
+  assert.equal(stalled.layers.evidence.manualAdvance.reasonCode, 'MANUAL_ADVANCE_STALLED');
+});
+
+test('AUTO button and MyGO KeyA verify progression and cancellation; unavailable and drift remain explicit', { timeout: 30000 }, async (t) => {
+  const f = await fixture(t);
+  await writeFile(path.join(f.project, 'game', 'scene', 'start.txt'),
+    ['filmMode:enable -next', ...Array.from({ length: 8 }, (_, index) => `Alice:Line ${index + 1};`)].join('\n'));
+  const args = { projectId: 'games/demo', targetLines: [2], checks: { autoControl: true }, includeImages: false };
+  const button = (await stdioCall(f, 'success', args)).structuredContent.layers.evidence.autoControl;
+  assert.equal(button.status, 'verified');
+  assert.equal(button.triggerMethod, 'control_panel_button');
+  assert.ok(button.autoAdvancedSteps >= 1);
+  assert.equal(button.postCancelDrift, false);
+  const clickOnly = (await stdioCall(f, 'success', { ...args, autoCancelMode: 'click' })).structuredContent.layers.evidence.autoControl;
+  assert.equal(clickOnly.status, 'verified');
+  const buttonOnly = (await stdioCall(f, 'success', { ...args, autoCancelMode: 'button' })).structuredContent.layers.evidence.autoControl;
+  assert.equal(buttonOnly.status, 'verified');
+  const unavailable = (await stdioCall(f, 'auto_unavailable', args)).structuredContent.layers.evidence.autoControl;
+  assert.equal(unavailable.status, 'unverified');
+  assert.equal(unavailable.reasonCode, 'AUTO_CONTROL_UNAVAILABLE_IN_CURRENT_UI');
+  await writeFile(path.join(f.project, 'webgal-engine.json'), JSON.stringify({ id: 'webgal-mygo.mygo', version: '3.2.1' }));
+  const keyA = (await stdioCall(f, 'auto_key_a', args)).structuredContent.layers.evidence.autoControl;
+  assert.equal(keyA.status, 'verified');
+  assert.equal(keyA.triggerMethod, 'mygo_key_a');
+  const drift = (await stdioCall(f, 'auto_key_a,auto_drift', args)).structuredContent.layers.evidence.autoControl;
+  assert.equal(drift.status, 'failed');
+  assert.equal(drift.reasonCode, 'AUTO_POST_CANCEL_DRIFT');
+  assert.equal(drift.postCancelDrift, true);
+  assert.match(drift.unverifiedReason, /advancing after AUTO cancellation/i);
+  const autoPageErr = (await stdioCall(f, 'auto_key_a,page_error', args)).structuredContent.layers.evidence.autoControl;
+  assert.equal(autoPageErr.status, 'failed');
+  assert.equal(autoPageErr.reasonCode, 'PAGE_EXCEPTION');
+});
+
+test('browser probes prefer live BeifengShortcuts.status() and ignore empty/data audio elements', async () => {
+  const priorWin = globalThis.window;
+  const priorDoc = globalThis.document;
+  const priorStyle = globalThis.getComputedStyle;
+  const makeAudio = (id, rawSrc, currentSrc, errorCode) => ({
+    id, currentSrc, src: rawSrc || 'http://127.0.0.1:43123/index.html',
+    readyState: rawSrc ? 4 : 0, networkState: rawSrc ? 1 : 3, paused: !rawSrc, ended: false, muted: false, volume: 1,
+    duration: rawSrc ? 12 : NaN, currentTime: rawSrc ? 1 : 0,
+    error: errorCode ? { code: errorCode } : null,
+    getAttribute: (name) => (name === 'src' ? rawSrc : null),
+    querySelector: () => null,
+  });
+  const bgmEl = makeAudio('currentBgm', './game/bgm/theme.mp3', 'http://127.0.0.1:43123/game/bgm/theme.mp3');
+  const emptyVocal = makeAudio('currentVocal', '', '', 4);
+  const uiSe = makeAudio('', 'data:audio/mpeg;base64,AAA=', 'data:audio/mpeg;base64,AAA=');
+  const realSe = makeAudio('', './game/vocal/ping.wav', 'http://127.0.0.1:43123/game/vocal/ping.wav');
+  globalThis.window = {
+    BeifengShortcuts: { status: () => ({ hidden: false, auto: false }) },
+    __webgalMcpAudioLog: [
+      { element: bgmEl, channel: 'bgm', srcPath: '/game/bgm/theme.mp3', playResolved: true },
+      { element: uiSe, channel: 'se', srcPath: '', playResolved: true },
+      { element: realSe, channel: 'se', srcPath: '/game/vocal/ping.wav', playResolved: true },
+    ],
+  };
+  globalThis.document = {
+    baseURI: 'http://127.0.0.1:43123/index.html',
+    documentElement: { dataset: { bftShortcut: '{"hidden":false,"auto":true}' } },
+    querySelector: (sel) => sel === '#currentBgm' ? bgmEl : sel === '#currentVocal' ? emptyVocal : null,
+  };
+  globalThis.getComputedStyle = () => ({ display: 'none', visibility: 'hidden' });
+  try {
+    const auto = await collectAutoControlState({ evaluate: async (fn) => fn() });
+    assert.equal(auto.bftShortcutAuto, false);
+    assert.equal(auto.isAuto, false);
+    const channels = await collectAudioTelemetry({ evaluate: async (fn) => fn() });
+    assert.deepEqual(channels.map((c) => [c.channel, c.srcPath]), [
+      ['bgm', '/game/bgm/theme.mp3'],
+      ['se', '/game/vocal/ping.wav'],
+    ]);
+    assert.ok(channels.every((c) => c.mediaErrorCode === undefined));
+  } finally {
+    globalThis.window = priorWin;
+    globalThis.document = priorDoc;
+    globalThis.getComputedStyle = priorStyle;
+  }
+});
+
+test('unsafe setAnimation path degrades attribution cleanly without failing player execution', { timeout: 20000 }, async (t) => {
+  const f = await fixture(t);
+  await writeFile(path.join(f.project, 'game', 'scene', 'start.txt'), 'setAnimation:../secret -target=fig-center -next\nAlice:Continue;\n');
+  const res = (await stdioCall(f, 'success', { projectId: 'games/demo', targetLines: [2], includeImages: false })).structuredContent;
+  assert.equal(res.layers.playerExecution.status, 'verified');
+  assert.ok(res.warnings.some((w) => /security policy/i.test(w)));
+  assert.ok(res.samples[0].comparisonNotes.some((n) => /security policy/i.test(n)));
+});
+
+async function audioFixture(f, withProbe) {
+  await Promise.all([
+    mkdir(path.join(f.project, 'game', 'bgm'), { recursive: true }),
+    mkdir(path.join(f.project, 'game', 'vocal'), { recursive: true }),
+  ]);
+  await Promise.all([
+    writeFile(path.join(f.project, 'game', 'bgm', 'music.ogg'), 'music'),
+    writeFile(path.join(f.project, 'game', 'vocal', 'voice.ogg'), 'voice'),
+    writeFile(path.join(f.project, 'game', 'vocal', 'fx.wav'), 'effect'),
+  ]);
+  await writeFile(path.join(f.project, 'game', 'scene', 'start.txt'),
+    'bgm:music.ogg;\nAlice:Line -voice.ogg;\nplayEffect:fx.wav;\nAlice:End;\n');
+  if (withProbe) {
+    const install = path.join(f.dir, 'install');
+    await mkdir(path.join(install, 'video-export', 'bin'), { recursive: true });
+    await writeFile(path.join(install, 'video-export', 'bin', 'ffprobe.exe'), 'test placeholder');
+    const config = JSON.parse(await readFile(f.configPath, 'utf8'));
+    config.installRoot = install;
+    await writeFile(f.configPath, JSON.stringify(config));
+  }
+}
+
+test('audio telemetry and bundled file probe remain machine evidence only, with failures and absent probe reported', { timeout: 30000 }, async (t) => {
+  const f = await fixture(t);
+  await audioFixture(f, true);
+  const args = { projectId: 'games/demo', targetLines: [3], checks: { audio: true }, includeImages: false };
+  const passed = await stdioCall(f, 'audio_ok', args);
+  assert.equal(passed.isError, undefined, JSON.stringify(passed.content));
+  const evidence = passed.structuredContent.layers.evidence.audio;
+  assert.equal(evidence.status, 'verified_telemetry_only');
+  assert.equal(evidence.telemetryStatus, 'verified');
+  assert.equal(evidence.fileProbeStatus, 'verified');
+  assert.equal(evidence.perceptualListeningStatus, 'unverified');
+  assert.deepEqual(evidence.channels.map((channel) => channel.channel), ['bgm', 'vocal', 'se']);
+  assert.deepEqual(evidence.probedFiles.map((file) => file.probeStatus), ['ok', 'ok', 'ok']);
+  assert.ok(!JSON.stringify(passed).includes(f.dir));
+  assert.ok(!JSON.stringify(passed).includes(token));
+  const invalid = (await stdioCall(f, 'audio_ok,audio_invalid_media', args)).structuredContent.layers.evidence.audio;
+  assert.equal(invalid.status, 'failed');
+  assert.equal(invalid.fileProbeStatus, 'failed');
+  const httpError = (await stdioCall(f, 'audio_404', args)).structuredContent.layers.evidence.audio;
+  assert.equal(httpError.status, 'failed');
+  assert.equal(httpError.telemetryStatus, 'failed');
+  await rm(path.join(f.project, 'game', 'vocal', 'fx.wav'));
+  const missing = (await stdioCall(f, 'audio_ok', args)).structuredContent.layers.evidence.audio;
+  assert.equal(missing.status, 'failed');
+  assert.equal(missing.fileProbeStatus, 'failed');
+
+  const noProbe = await fixture(t);
+  await audioFixture(noProbe, false);
+  const unavailable = (await stdioCall(noProbe, 'audio_ok', args)).structuredContent.layers.evidence.audio;
+  assert.equal(unavailable.status, 'verified_telemetry_only');
+  assert.equal(unavailable.fileProbeStatus, 'unverified');
+  assert.ok(unavailable.unverifiedReason.includes('ffprobe'));
+  const probeDisabled = (await stdioCall(noProbe, 'audio_ok', { ...args, probeAudioFiles: false })).structuredContent.layers.evidence.audio;
+  assert.equal(probeDisabled.status, 'verified_telemetry_only');
+  assert.equal(probeDisabled.fileProbeStatus, 'not_requested');
+  await writeFile(path.join(noProbe.project, 'game', 'scene', 'start.txt'), 'Alice:No audio;\n');
+  const noAudio = (await stdioCall(noProbe, 'success', { projectId: 'games/demo', targetLines: [1],
+    checks: { audio: true }, includeImages: false })).structuredContent.layers.evidence.audio;
+  assert.equal(noAudio.status, 'unverified');
+  assert.equal(noAudio.reasonCode, 'NO_AUDIO_IN_REACHED_SCOPE');
 });

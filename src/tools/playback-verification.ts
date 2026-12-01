@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import * as z from 'zod/v4';
 import { createPathAuthorizer, resolveToolInputPath, sanitizeLocalHttpText, sanitizeServicePayload } from '../security/index.js';
 import { createBrowserSession, type BrowserSession, type EffectiveStageProbe } from '../preview/browser-session.js';
+import { extractAudioReferences, probeReferencedAudioFiles } from '../preview/audio-probe.js';
 import { startPreviewServer, type PreviewServer } from '../preview/preview-server.js';
 import { committedStageSchema, summarizeStageSnapshot } from '../preview/protocol.js';
 import { parseWebgalScript, type Statement } from '../webgal/script-parser.js';
 import { analyzeStageState } from '../webgal/stage-state.js';
+import { attributeTimelinesAtOffset, collectTimelinesForTarget } from '../webgal/keyframe-attribution.js';
 import { sceneProjectContext } from './project-context.js';
 import { detectProjectEngine, type DiscoveryOptions } from './project-discovery.js';
 import { readSavedSceneFile } from './scene-reading.js';
@@ -28,11 +30,57 @@ export const verifyScenePlaybackInputSchema = z.strictObject({
   maxScreenshots: z.number().int().min(0).max(6).default(4).describe('Maximum inline screenshots'),
   settleMs: z.number().int().min(100).max(3000).default(450).describe('Wait before each same-frame probe and screenshot'),
   timeoutMs: z.number().int().min(5000).max(120000).default(35000).describe('Overall execution deadline'),
+  checks: z.strictObject({
+    manualAdvance: z.boolean().default(false).describe('Verify forward progression by clicking the player'),
+    autoControl: z.boolean().default(false).describe('Verify AUTO activation, progression, and cancellation'),
+    audio: z.boolean().default(false).describe('Collect passive audio telemetry and optional file probes'),
+  }).default({ manualAdvance: false, autoControl: false, audio: false }).describe('Optional Stage 6.2 checks'),
+  autoCancelMode: z.enum(['button', 'click', 'both']).default('both').describe('AUTO cancellation paths to verify'),
+  sampleOffsetsMs: z.array(z.number().int().min(0).max(5000)).min(1).max(4).optional()
+    .describe('Strictly increasing offsets after arriving at each target statement'),
+  probeAudioFiles: z.boolean().default(true).describe('Probe referenced audio through the authorized bundled ffprobe'),
 });
 
 const screenshotSchema = z.object({ sampleIndex: z.number().int(), contentIndex: z.number().int(),
   mimeType: z.enum(['image/jpeg', 'image/png']), width: z.number().int(), height: z.number().int(),
   bytes: z.number().int(), sha256: z.string() });
+const manualAdvanceSchema = z.object({ status: z.enum(['not_requested', 'verified', 'failed', 'unverified']),
+  reasonCode: z.string().optional(), unverifiedReason: z.string().optional(),
+  beforeSentenceId: z.number().int().optional(), afterSentenceId: z.number().int().optional(), clickCount: z.number().int().optional() });
+const autoControlSchema = z.object({ status: z.enum(['not_requested', 'verified', 'failed', 'unverified']),
+  reasonCode: z.string().optional(), unverifiedReason: z.string().optional(),
+  triggerMethod: z.enum(['control_panel_button', 'mygo_key_a']).optional(),
+  autoAdvancedSteps: z.number().int().optional(), postCancelDrift: z.boolean().optional(),
+  warnings: z.array(z.string()).optional() });
+const audioChannelSchema = z.object({ channel: z.enum(['bgm', 'vocal', 'se']), srcPath: z.string(),
+  playAttempted: z.boolean(), playResolved: z.boolean().optional(), playError: z.string().optional(),
+  readyState: z.number().int(), networkState: z.number().int(), paused: z.boolean(), ended: z.boolean(),
+  muted: z.boolean(), volume: z.number(), durationSec: z.number().optional(), currentTimeSec: z.number().optional(),
+  mediaErrorCode: z.number().int().optional() });
+const audioFileSchema = z.object({ channel: z.enum(['bgm', 'vocal', 'se']), category: z.enum(['bgm', 'vocal']), ref: z.string(),
+  resolvedVia: z.enum(['project', 'shared', 'missing', 'unauthorized', 'skipped']),
+  probeStatus: z.enum(['ok', 'missing', 'invalid_media', 'probe_unavailable', 'skipped_dynamic']),
+  hasAudioStream: z.boolean().optional(), codecName: z.string().optional(), sampleRateHz: z.number().optional(),
+  channels: z.number().optional(), channelLayout: z.string().optional(), durationSec: z.number().optional(),
+  bitRateBps: z.number().optional(), sizeBytes: z.number().optional(), error: z.string().optional() });
+const audioEvidenceSchema = z.object({ status: z.enum(['unverified', 'verified_telemetry_only', 'failed']),
+  telemetryStatus: z.enum(['not_requested', 'verified', 'unverified', 'failed']),
+  fileProbeStatus: z.enum(['not_requested', 'verified', 'unverified', 'failed']),
+  perceptualListeningStatus: z.literal('unverified'), reasonCode: z.string().optional(),
+  channels: z.array(audioChannelSchema), probedFiles: z.array(audioFileSchema), unverifiedReason: z.string() });
+const keyframeSchema = z.object({ index: z.number().int(), atMs: z.number(),
+  properties: z.record(z.string(), z.unknown()), ease: z.string().optional() });
+const keyframeAttributionSchema = z.object({
+  sourceCommand: z.enum(['setAnimation', 'setTempAnimation', 'setTransform', 'setCamera']),
+  sourceLine: z.number().int(), statementId: z.string(), triggerScope: z.enum(['current_beat', 'prior_statement']),
+  targetKey: z.string(), animationName: z.string().optional(), animationFile: z.string().optional(), totalDurationMs: z.number(),
+  phase: z.enum(['before_start', 'at_keyframe', 'interpolating', 'after_end', 'unbounded_or_unknown']),
+  interpolationModel: z.enum(['exact_endpoint', 'nominal_linear_interval_only', 'not_applicable']),
+  fromKeyframe: keyframeSchema.optional(), toKeyframe: keyframeSchema.optional(),
+  nominalLinearProgress: z.number().min(0).max(1).optional(), runtimeAnimationActive: z.boolean(),
+  editTarget: z.object({ file: z.string(), line: z.number().int(), statementId: z.string(), keyframeRange: z.string() }),
+  note: z.string().optional(),
+});
 export const verifyScenePlaybackOutputSchema = z.object({
   projectId: z.string(), scenePath: z.string(), projectRelativePath: z.string(), sceneSha256: z.string(),
   editorServiceActive: z.boolean(),
@@ -60,12 +108,13 @@ export const verifyScenePlaybackOutputSchema = z.object({
         unverifiedReason: z.string().optional() }),
       continuousPlayback: z.object({ status: z.enum(['verified', 'unverified', 'not_requested']), stepsExecuted: z.number().int(),
         unverifiedReason: z.string().optional() }),
-      manualAdvance: z.object({ status: z.literal('not_requested'), unverifiedReason: z.string() }),
-      autoControl: z.object({ status: z.literal('not_requested'), unverifiedReason: z.string() }),
-      audio: z.object({ status: z.literal('unverified'), perceptualListeningStatus: z.literal('unverified'), unverifiedReason: z.string() }),
+      manualAdvance: manualAdvanceSchema,
+      autoControl: autoControlSchema,
+      audio: audioEvidenceSchema,
     }),
   }),
   samples: z.array(z.object({ label: z.string(), line: z.number().int(), statementId: z.string().optional(),
+    offsetMs: z.number().int(), actualElapsedMs: z.number().int(), keyframeAttribution: z.array(keyframeAttributionSchema),
     stagePhase: z.string(), screenshotIndex: z.number().int().optional(),
     declared: z.object({ targetLine: z.number().int(), statementId: z.string(), command: z.string(), stageState: z.unknown() }),
     committed: committedStageSchema.optional(), effective: z.unknown().optional(), comparisonNotes: z.array(z.string()) })),
@@ -153,12 +202,212 @@ async function findShell(projectDir: string, state: Extract<Awaited<ReturnType<t
   } catch { return { source: 'unavailable' }; }
 }
 
+function hasRemainingExecutable(executable: readonly Statement[], sentenceId: number | undefined): boolean {
+  return sentenceId !== undefined && executable.some((item) => item.endLine > sentenceId);
+}
+
+async function runManualAdvance(browser: BrowserSession, server: PreviewServer, scenePath: string,
+  executable: readonly Statement[], deadline: number, evidence: PlaybackOutput['layers']['evidence']['manualAdvance']) {
+  const before = snapshotAt(server.latestSnapshot, scenePath);
+  if (!hasRemainingExecutable(executable, before)) {
+    evidence.status = 'unverified'; evidence.reasonCode = 'NO_REMAINING_STATEMENTS';
+    evidence.unverifiedReason = 'No executable statement remains after the target sample';
+    return;
+  }
+  evidence.beforeSentenceId = before;
+  evidence.clickCount = 0;
+  try {
+    for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
+      const afterIndex = server.snapshotCount;
+      await browser.click('#FullScreenClick', Math.max(200, Math.min(2000, deadline - Date.now())));
+      evidence.clickCount++;
+      try {
+        await server.waitForSnapshot((snapshot) => (snapshotAt(snapshot, scenePath) ?? -1) > before!,
+          Math.max(100, Math.min(900, deadline - Date.now())), afterIndex);
+      } catch { /* The first click may only complete typewriter rendering. */ }
+      const after = snapshotAt(server.latestSnapshot, scenePath);
+      if (after !== undefined && after > before!) {
+        evidence.afterSentenceId = after;
+        evidence.status = browser.diagnostics.pageExceptions.length ? 'failed' : 'verified';
+        if (evidence.status === 'failed') evidence.reasonCode = 'PAGE_EXCEPTION';
+        else delete evidence.unverifiedReason;
+        return;
+      }
+    }
+  } catch { /* A blocked click is a failed interaction check. */ }
+  evidence.afterSentenceId = snapshotAt(server.latestSnapshot, scenePath);
+  evidence.status = 'failed'; evidence.reasonCode = 'MANUAL_ADVANCE_STALLED';
+  evidence.unverifiedReason = 'The player did not advance after two manual clicks';
+}
+
+async function runAutoControl(browser: BrowserSession, server: PreviewServer, scenePath: string,
+  executable: readonly Statement[], engineFamily: string, mode: 'button' | 'click' | 'both', deadline: number,
+  evidence: PlaybackOutput['layers']['evidence']['autoControl']) {
+  const before = snapshotAt(server.latestSnapshot, scenePath);
+  if (!hasRemainingExecutable(executable, before)) {
+    evidence.status = 'unverified'; evidence.reasonCode = 'NO_REMAINING_STATEMENTS';
+    evidence.unverifiedReason = 'No executable statement remains for AUTO progression';
+    return;
+  }
+  let trigger: (() => Promise<void>) | undefined;
+  try {
+    const initial = await browser.autoState();
+    if (initial.controlButtonVisible) {
+      evidence.triggerMethod = 'control_panel_button';
+      trigger = () => browser.click('#Button_ControlPanel_auto', Math.max(200, Math.min(2000, deadline - Date.now())));
+    } else if (engineFamily === 'mygo') {
+      evidence.triggerMethod = 'mygo_key_a';
+      trigger = () => browser.pressKey('KeyA');
+    } else {
+      evidence.status = 'unverified'; evidence.reasonCode = 'AUTO_CONTROL_UNAVAILABLE_IN_CURRENT_UI';
+      evidence.unverifiedReason = 'AUTO control is not available in the current player UI';
+      return;
+    }
+    await trigger();
+    if (!(await browser.autoState()).isAuto) {
+      evidence.status = 'failed'; evidence.reasonCode = 'AUTO_DID_NOT_ENABLE';
+      evidence.unverifiedReason = 'AUTO control did not activate after triggering';
+      return;
+    }
+    const afterIndex = server.snapshotCount;
+    try {
+      await server.waitForSnapshot((snapshot) => (snapshotAt(snapshot, scenePath) ?? -1) > before!,
+        Math.max(100, Math.min(8000, deadline - Date.now())), afterIndex);
+    } catch { /* Report a stalled AUTO below, then still attempt cancellation. */ }
+    const advancedTo = snapshotAt(server.latestSnapshot, scenePath) ?? before!;
+    evidence.autoAdvancedSteps = Math.max(0, advancedTo - before!);
+    if (evidence.autoAdvancedSteps < 1) {
+      evidence.status = 'failed'; evidence.reasonCode = 'AUTO_ADVANCE_STALLED';
+      evidence.unverifiedReason = 'AUTO enabled but did not advance to a later statement before timeout';
+      return;
+    }
+
+    const cancellationPaths = mode === 'both' ? ['button', 'click'] as const : [mode] as const;
+    for (const [index, path] of cancellationPaths.entries()) {
+      if (index > 0) {
+        if (!hasRemainingExecutable(executable, snapshotAt(server.latestSnapshot, scenePath))) {
+          evidence.warnings = ['The scene ended before the second AUTO cancellation path could be checked'];
+          break;
+        }
+        await trigger();
+        if (!(await browser.autoState()).isAuto) {
+          evidence.status = 'failed'; evidence.reasonCode = 'AUTO_DID_NOT_REENABLE';
+          evidence.unverifiedReason = 'AUTO control did not re-enable for the second cancellation check';
+          return;
+        }
+      }
+      if (path === 'button') await trigger();
+      else {
+        const beforeClick = server.snapshotCount;
+        await browser.click('#FullScreenClick', Math.max(200, Math.min(2000, deadline - Date.now())));
+        try { await server.waitForSnapshot(() => true, Math.max(100, Math.min(1000, deadline - Date.now())), beforeClick); }
+        catch { /* Cancellation can leave the sentence unchanged. */ }
+      }
+      if ((await browser.autoState()).isAuto) {
+        evidence.status = 'failed'; evidence.reasonCode = 'AUTO_CANCEL_STALLED';
+        evidence.unverifiedReason = `AUTO remained active after ${path} cancellation`;
+        return;
+      }
+      const cancelledAt = snapshotAt(server.latestSnapshot, scenePath);
+      const quietMs = Math.min(1800, Math.max(0, deadline - Date.now()));
+      if (quietMs < 1800) {
+        evidence.status = 'unverified'; evidence.reasonCode = 'AUTO_CANCEL_QUIET_WINDOW_UNAVAILABLE';
+        evidence.unverifiedReason = 'The deadline ended before cancellation drift could be observed';
+        return;
+      }
+      await browser.settle(quietMs);
+      evidence.postCancelDrift = snapshotAt(server.latestSnapshot, scenePath) !== cancelledAt;
+      if (evidence.postCancelDrift) {
+        evidence.status = 'failed'; evidence.reasonCode = 'AUTO_POST_CANCEL_DRIFT';
+        evidence.unverifiedReason = 'The player continued advancing after AUTO cancellation';
+        return;
+      }
+    }
+    if (browser.diagnostics.pageExceptions.length) {
+      evidence.status = 'failed'; evidence.reasonCode = 'PAGE_EXCEPTION';
+      evidence.unverifiedReason = 'A page exception occurred during AUTO verification';
+      return;
+    }
+    evidence.status = 'verified';
+    delete evidence.unverifiedReason;
+  } catch {
+    evidence.status = 'failed'; evidence.reasonCode = 'AUTO_CONTROL_FAILED';
+    evidence.unverifiedReason = 'AUTO control verification threw an execution error';
+  } finally {
+    if (trigger) {
+      try { if ((await browser.autoState()).isAuto) await trigger(); }
+      catch { evidence.warnings = [...(evidence.warnings ?? []), 'AUTO cleanup could not be confirmed']; }
+    }
+  }
+}
+
+function isAudioRequest(urlPath: string): boolean {
+  return /\/(?:bgm|vocal)\//i.test(urlPath) || /\.(?:ogg|mp3|wav|opus|flac|aac|m4a)(?:$|[?#])/i.test(urlPath);
+}
+
+async function collectAudioEvidence(browser: BrowserSession, statements: readonly Statement[], upToLine: number,
+  projectDir: string, state: Parameters<typeof probeReferencedAudioFiles>[3], options: DiscoveryOptions,
+  probeFiles: boolean, evidence: PlaybackOutput['layers']['evidence']['audio']) {
+  const references = extractAudioReferences(statements, upToLine);
+  try {
+    evidence.channels = await browser.audioTelemetry();
+  } catch {
+    evidence.telemetryStatus = 'unverified';
+    evidence.unverifiedReason = 'Audio telemetry could not be collected; perceptual listening was not performed';
+  }
+  let ffprobeAvailable = false;
+  if (probeFiles) {
+    try {
+      const probed = await probeReferencedAudioFiles(statements, upToLine, projectDir, state, options);
+      evidence.probedFiles = probed.files;
+      ffprobeAvailable = probed.ffprobeAvailable;
+    } catch {
+      evidence.fileProbeStatus = 'unverified';
+    }
+  }
+  const failedRequest = browser.diagnostics.failedAssetRequests.some((item) => item.status >= 400 && isAudioRequest(item.urlPath));
+  const failedChannel = evidence.channels.some((item) => item.mediaErrorCode !== undefined || !!item.playError);
+  const failedFile = evidence.probedFiles.some((item) => item.probeStatus === 'missing' || item.probeStatus === 'invalid_media'
+    || item.hasAudioStream === false);
+  if (failedRequest || failedChannel) evidence.telemetryStatus = 'failed';
+  else if (evidence.channels.some((item) => item.readyState >= 1 || item.playResolved === true)) evidence.telemetryStatus = 'verified';
+  else evidence.telemetryStatus = 'unverified';
+  if (probeFiles) {
+    if (failedFile) evidence.fileProbeStatus = 'failed';
+    else if (evidence.probedFiles.length && evidence.probedFiles.every((item) => item.probeStatus === 'ok')) evidence.fileProbeStatus = 'verified';
+    else evidence.fileProbeStatus = 'unverified';
+  }
+  if (!references.length && !evidence.channels.length) {
+    evidence.status = 'unverified'; evidence.reasonCode = 'NO_AUDIO_IN_REACHED_SCOPE';
+    evidence.telemetryStatus = 'unverified';
+    evidence.fileProbeStatus = probeFiles ? 'unverified' : 'not_requested';
+    evidence.unverifiedReason = 'No audio reference or playback was reached; perceptual listening was not performed';
+  } else if (failedRequest || failedChannel || failedFile) {
+    evidence.status = 'failed';
+    evidence.reasonCode = failedRequest ? 'AUDIO_ASSET_HTTP_ERROR' : failedChannel ? 'AUDIO_TELEMETRY_ERROR' : 'AUDIO_FILE_PROBE_FAILED';
+    evidence.unverifiedReason = 'An audio error was observed; perceptual listening was not performed';
+  } else if (evidence.telemetryStatus === 'verified') {
+    evidence.status = 'verified_telemetry_only';
+    evidence.unverifiedReason = ffprobeAvailable || !probeFiles
+      ? 'Playback telemetry was observed; human perceptual listening was not performed'
+      : 'Playback telemetry was observed; bundled ffprobe was unavailable and human perceptual listening was not performed';
+  } else {
+    evidence.status = 'unverified';
+    evidence.unverifiedReason = ffprobeAvailable || !probeFiles
+      ? 'No ready or resolved audio playback was observed; perceptual listening was not performed'
+      : 'Bundled ffprobe was unavailable and no ready or resolved audio playback was observed; perceptual listening was not performed';
+  }
+}
+
 export async function verifyScenePlayback(input: z.output<typeof verifyScenePlaybackInputSchema>, options: DiscoveryOptions = {}) {
   if (input.entryMode === 'title_to_start' && input.scenePath !== 'start.txt') {
     return businessError('INVALID_ARGUMENTS', 'title_to_start requires scenePath start.txt');
   }
   if (input.targetLines?.some((line, index, lines) => index > 0 && line <= lines[index - 1]!)) {
     return businessError('INVALID_ARGUMENTS', 'targetLines must be strictly increasing without duplicates');
+  }
+  if (input.sampleOffsetsMs?.some((offset, index, offsets) => index > 0 && offset <= offsets[index - 1]!)) {
+    return businessError('INVALID_ARGUMENTS', 'sampleOffsetsMs must be strictly increasing without duplicates');
   }
   const context = await sceneProjectContext(input.projectId, options);
   if (context.error) return context.error;
@@ -171,6 +420,9 @@ export async function verifyScenePlayback(input: z.output<typeof verifyScenePlay
   if (input.targetLines?.some((line) => line > parsed.totalLines)) return businessError('INVALID_ARGUMENTS', 'targetLines exceed the saved scene line count');
   const executable = parsed.statements.filter((row) => row.command !== 'comment');
   const targetLines = input.targetLines ?? executable.slice(0, 4).map((row) => row.endLine);
+  if (targetLines.length * (input.sampleOffsetsMs?.length ?? 1) > 12) {
+    return businessError('INVALID_ARGUMENTS', 'The requested target lines and sample offsets exceed 12 samples');
+  }
   const targets = targetLines.map((line) => executable.find((row) => row.startLine <= line && line <= row.endLine));
   if (!targets.length || targets.some((row) => !row)) return businessError('STATEMENT_NOT_FOUND', 'A target line does not identify an executable statement');
   const rows = targets as Statement[];
@@ -213,10 +465,15 @@ export async function verifyScenePlayback(input: z.output<typeof verifyScenePlay
           inlineImagesIncluded: false, imagesTruncated: false, screenshots: [] },
         continuousPlayback: { status: 'unverified', stepsExecuted: 0,
           unverifiedReason: 'No continuous forward player progression was observed' },
-        manualAdvance: { status: 'not_requested', unverifiedReason: 'Manual click interaction verification is scheduled for Stage 6.2' },
-        autoControl: { status: 'not_requested', unverifiedReason: 'AUTO toggle and cancellation verification is scheduled for Stage 6.2' },
-        audio: { status: 'unverified', perceptualListeningStatus: 'unverified',
-          unverifiedReason: 'Audio telemetry and perceptual listening are not verified in Stage 6.1' },
+        manualAdvance: { status: input.checks.manualAdvance ? 'unverified' : 'not_requested',
+          unverifiedReason: input.checks.manualAdvance ? 'The target has not yet been sampled' : 'Manual advance was not requested' },
+        autoControl: { status: input.checks.autoControl ? 'unverified' : 'not_requested',
+          unverifiedReason: input.checks.autoControl ? 'The target has not yet been sampled' : 'AUTO control was not requested' },
+        audio: { status: 'unverified', telemetryStatus: input.checks.audio ? 'unverified' : 'not_requested',
+          fileProbeStatus: input.checks.audio && input.probeAudioFiles ? 'unverified' : 'not_requested',
+          perceptualListeningStatus: 'unverified', channels: [], probedFiles: [],
+          unverifiedReason: input.checks.audio ? 'Audio evidence has not been collected; perceptual listening was not performed'
+            : 'Audio checks were not requested; perceptual listening was not performed' },
       },
     }, samples: [], knownEngineCaveats, warnings,
   };
@@ -284,6 +541,7 @@ export async function verifyScenePlayback(input: z.output<typeof verifyScenePlay
       }, Math.max(1000, deadline - Date.now()), beforeSync);
     }
 
+    const offsets = input.sampleOffsetsMs ?? [input.settleMs];
     for (const [targetIndex, row] of rows.entries()) {
       let current = snapshotAt(server.latestSnapshot, saved.scenePath);
       while ((current === undefined || current < row.endLine) && output.layers.evidence.continuousPlayback.stepsExecuted < input.maxForwardSteps && Date.now() < deadline) {
@@ -294,51 +552,92 @@ export async function verifyScenePlayback(input: z.output<typeof verifyScenePlay
         catch { /* A click can dismiss text animation without changing the committed sentence. */ }
         current = snapshotAt(server.latestSnapshot, saved.scenePath);
       }
+      const arrivedAt = Date.now();
       const declaration = analyzeStageState(parsed.statements, row.endLine).stageState;
-      const sample: PlaybackOutput['samples'][number] = { label: `line-${targetLines[targetIndex]}`, line: targetLines[targetIndex]!,
-        statementId: `${row.startLine}:${row.endLine}`, stagePhase: 'unreached',
-        declared: { targetLine: targetLines[targetIndex]!, statementId: `${row.startLine}:${row.endLine}`, command: row.command,
-          stageState: sanitizeServicePayload(declaration) }, comparisonNotes: [] };
+      const declared = { targetLine: targetLines[targetIndex]!, statementId: `${row.startLine}:${row.endLine}`,
+        command: row.command, stageState: sanitizeServicePayload(declaration) };
       if (current === undefined || current < row.endLine) {
-        sample.comparisonNotes.push('Target statement was not reached before the deadline or forward step limit');
-        output.samples.push(sample);
+        output.samples.push({ label: `line-${targetLines[targetIndex]}`, line: targetLines[targetIndex]!,
+          statementId: `${row.startLine}:${row.endLine}`, stagePhase: 'unreached', offsetMs: offsets[0]!,
+          actualElapsedMs: 0, keyframeAttribution: [], declared,
+          comparisonNotes: ['Target statement was not reached before the deadline or forward step limit'] });
         break;
       }
-      await browser.settle(input.settleMs);
-      const effective = await browser.probe();
-      const committed = summarizeStageSnapshot(server.latestSnapshot);
-      sample.stagePhase = current === row.endLine ? 'at_target' : 'passed_target';
-      sample.committed = committed;
-      sample.effective = effective;
-      sample.comparisonNotes = notesFor(row, declaration, committed, effective);
-      if (current > row.endLine) sample.comparisonNotes.push('Player advanced beyond the exact target sentence before sampling');
-      if (!output.playerEnvironment.webgl) output.playerEnvironment.webgl = effective.webgl;
-      if (input.includeImages && images.length < input.maxScreenshots && !output.layers.evidence.visual.imagesTruncated) {
-        const bytes = await browser.screenshot(input.imageFormat, input.jpegQuality);
-        if (bytes.length > 2 * 1024 * 1024 || totalImageBytes + bytes.length > 6 * 1024 * 1024) {
-          output.layers.evidence.visual.imagesTruncated = true;
-        } else {
-          const index = images.length;
-          const dimensions = imageDimensions(bytes, input.imageFormat);
-          if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0) {
-            output.layers.evidence.visual.imagesTruncated = true;
-            sample.comparisonNotes.push('Screenshot bytes were not a valid image of the requested format');
-            output.samples.push(sample);
-            reached++;
-            continue;
-          }
-          totalImageBytes += bytes.length;
-          images.push({ type: 'image', data: bytes.toString('base64'), mimeType: input.imageFormat === 'jpeg' ? 'image/jpeg' : 'image/png' });
-          output.layers.evidence.visual.screenshots.push({ sampleIndex: targetIndex, contentIndex: index + 1,
-            mimeType: input.imageFormat === 'jpeg' ? 'image/jpeg' : 'image/png', width: dimensions.width,
-            height: dimensions.height, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
-          sample.screenshotIndex = index;
-        }
-      } else if (input.includeImages && input.maxScreenshots > 0 && images.length >= input.maxScreenshots && targetIndex + 1 < rows.length) {
-        output.layers.evidence.visual.imagesTruncated = true;
+      let timelines: Awaited<ReturnType<typeof collectTimelinesForTarget>> = [];
+      let timelineErrorNote: string | undefined;
+      try {
+        timelines = await collectTimelinesForTarget(parsed.statements, row, context.projectDir, saved.scenePath);
+      } catch {
+        timelineErrorNote = 'Keyframe attribution skipped because a referenced animation path was rejected by security policy';
+        warnings.push(timelineErrorNote);
       }
-      output.samples.push(sample);
+      for (const offsetMs of offsets) {
+        const waitMs = input.sampleOffsetsMs ? Math.max(0, offsetMs - (Date.now() - arrivedAt)) : input.settleMs;
+        await browser.settle(waitMs);
+        const effective = await browser.probe();
+        const committed = summarizeStageSnapshot(server.latestSnapshot);
+        const observed = snapshotAt(server.latestSnapshot, saved.scenePath);
+        const actualElapsedMs = Math.max(0, Date.now() - arrivedAt);
+        const sample: PlaybackOutput['samples'][number] = {
+          label: input.sampleOffsetsMs ? `line-${targetLines[targetIndex]}@${offsetMs}ms` : `line-${targetLines[targetIndex]}`,
+          line: targetLines[targetIndex]!, statementId: `${row.startLine}:${row.endLine}`,
+          offsetMs, actualElapsedMs,
+          keyframeAttribution: attributeTimelinesAtOffset(timelines, actualElapsedMs, effective.activeAnimations),
+          stagePhase: observed === row.endLine ? 'at_target' : 'passed_target', declared, committed, effective,
+          comparisonNotes: [
+            ...notesFor(row, declaration, committed, effective),
+            ...(timelineErrorNote ? [timelineErrorNote] : []),
+          ],
+        };
+        if (observed !== undefined && observed > row.endLine) {
+          sample.comparisonNotes.push('Player advanced beyond the exact target sentence before sampling');
+        }
+        if (!output.playerEnvironment.webgl) output.playerEnvironment.webgl = effective.webgl;
+        const sampleIndex = output.samples.length;
+        if (input.includeImages && images.length < input.maxScreenshots && !output.layers.evidence.visual.imagesTruncated) {
+          const bytes = await browser.screenshot(input.imageFormat, input.jpegQuality);
+          const dimensions = imageDimensions(bytes, input.imageFormat);
+          if (bytes.length > 2 * 1024 * 1024 || totalImageBytes + bytes.length > 6 * 1024 * 1024 || !dimensions
+            || dimensions.width <= 0 || dimensions.height <= 0) {
+            output.layers.evidence.visual.imagesTruncated = true;
+            if (!dimensions) sample.comparisonNotes.push('Screenshot bytes were not a valid image of the requested format');
+          } else {
+            const index = images.length;
+            totalImageBytes += bytes.length;
+            images.push({ type: 'image', data: bytes.toString('base64'), mimeType: input.imageFormat === 'jpeg' ? 'image/jpeg' : 'image/png' });
+            output.layers.evidence.visual.screenshots.push({ sampleIndex, contentIndex: index + 1,
+              mimeType: input.imageFormat === 'jpeg' ? 'image/jpeg' : 'image/png', width: dimensions.width,
+              height: dimensions.height, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+            sample.screenshotIndex = index;
+          }
+        } else if (input.includeImages && input.maxScreenshots > 0 && images.length >= input.maxScreenshots
+          && sampleIndex < rows.length * offsets.length) {
+          output.layers.evidence.visual.imagesTruncated = true;
+        }
+        output.samples.push(sample);
+      }
       reached++;
+    }
+    if (input.checks.manualAdvance) {
+      if (reached === rows.length) {
+        await runManualAdvance(browser, server, saved.scenePath, executable, deadline, output.layers.evidence.manualAdvance);
+      } else {
+        output.layers.evidence.manualAdvance.reasonCode = 'TARGET_NOT_REACHED';
+        output.layers.evidence.manualAdvance.unverifiedReason = 'Target statements were not reached before manual advance check';
+      }
+    }
+    if (input.checks.autoControl) {
+      if (reached === rows.length) {
+        await runAutoControl(browser, server, saved.scenePath, executable, engine.family, input.autoCancelMode,
+          deadline, output.layers.evidence.autoControl);
+      } else {
+        output.layers.evidence.autoControl.reasonCode = 'TARGET_NOT_REACHED';
+        output.layers.evidence.autoControl.unverifiedReason = 'Target statements were not reached before AUTO control check';
+      }
+    }
+    if (input.checks.audio) {
+      await collectAudioEvidence(browser, parsed.statements, snapshotAt(server.latestSnapshot, saved.scenePath) ?? 0,
+        context.projectDir, context.state, options, input.probeAudioFiles, output.layers.evidence.audio);
     }
     const last = object(server.latestSnapshot);
     if (typeof last.sceneName === 'string') output.layers.playerExecution.reachedSceneName = safe(last.sceneName, 200);

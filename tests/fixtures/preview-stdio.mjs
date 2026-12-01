@@ -6,24 +6,46 @@ import { EDITOR_PREVIEW_SUBPROTOCOL } from '../../dist/preview/protocol.js';
 
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9K2xkAAAAASUVORK5CYII=', 'base64');
 const mode = process.env.WEBGAL_TEST_PREVIEW_MODE ?? 'success';
+const modes = new Set(mode.split(/[,+]/).map((value) => value.trim()));
+const hasMode = (value) => modes.has(value);
 
 function mockBrowser({ previewPort }) {
-  if (mode === 'not_found') return Promise.resolve({ ok: false, reasonCode: 'BROWSER_NOT_FOUND', message: 'No supported browser installed' });
+  if (hasMode('not_found')) return Promise.resolve({ ok: false, reasonCode: 'BROWSER_NOT_FOUND', message: 'No supported browser installed' });
   let ws;
   let sentenceId = 0;
-  const diagnostics = { consoleErrors: [], pageExceptions: mode === 'page_error' ? ['Simulated player exception'] : [],
-    failedAssetRequests: mode === 'asset_error'
+  let autoEnabled = false;
+  let autoTimer;
+  let driftTimer;
+  const diagnostics = { consoleErrors: [], pageExceptions: hasMode('page_error') ? ['Simulated player exception'] : [],
+    failedAssetRequests: hasMode('asset_error')
       ? [{ urlPath: '/game/background/missing.png', status: 404 }]
-      : mode === 'optional_sdk_404'
+      : hasMode('audio_404')
+        ? [{ urlPath: '/game/bgm/music.ogg', status: 404 }]
+      : hasMode('optional_sdk_404')
         ? [{ urlPath: '/lib/live2d.min.js', status: 404 }, { urlPath: '/lib/live2dcubismcore.min.js', status: 404 }]
         : [],
     blockedExternalRequests: [] };
   const snapshot = () => ({ sceneName: 'start.txt', sentenceId, stageState: {
-    bgName: mode === 'optional_sdk_404' ? './game/background/bg.png' : 'bg.png',
-    figName: mode === 'optional_sdk_404' ? './game/figure/alice.png' : 'alice.png',
+    bgName: hasMode('optional_sdk_404') ? './game/background/bg.png' : 'bg.png',
+    figName: hasMode('optional_sdk_404') ? './game/figure/alice.png' : 'alice.png',
     showName: 'Alice', showText: 'hello', effects: [], PerformList: [],
   } });
-  const sendSnapshot = () => ws.send(JSON.stringify({ kind: 'event', type: 'stage.snapshot.updated', payload: snapshot() }));
+  const sendSnapshot = () => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ kind: 'event', type: 'stage.snapshot.updated', payload: snapshot() }));
+  };
+  const toggleAuto = () => {
+    autoEnabled = !autoEnabled;
+    clearTimeout(autoTimer);
+    clearTimeout(driftTimer);
+    if (autoEnabled) {
+      autoTimer = setTimeout(() => { if (autoEnabled) { sentenceId++; sendSnapshot(); } }, 25);
+    } else if (hasMode('auto_drift')) {
+      driftTimer = setTimeout(() => { sentenceId++; sendSnapshot(); }, 25);
+    }
+  };
+  const audio = (channel, srcPath) => ({ channel, srcPath, playAttempted: true, playResolved: true,
+    readyState: 4, networkState: 1, paused: false, ended: false, muted: false, volume: 1,
+    durationSec: 2, currentTimeSec: 0.25 });
   const session = {
     browserFamily: 'chromium', browserVersion: 'mock-1', diagnostics,
     async navigate() {
@@ -33,7 +55,7 @@ function mockBrowser({ previewPort }) {
       ws.on('message', (data) => {
         const envelope = JSON.parse(data.toString());
         if (envelope.type === 'session.register-preview' && envelope.kind === 'response') {
-          if (mode !== 'timeout') {
+          if (!hasMode('timeout')) {
             ws.send(JSON.stringify({ kind: 'event', type: 'preview.ready.updated', payload: { ready: true } }));
             sendSnapshot();
           }
@@ -47,8 +69,33 @@ function mockBrowser({ previewPort }) {
       await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
       ws.send(JSON.stringify({ kind: 'request', type: 'session.register-preview', requestId: 'register-1', payload: {} }));
     },
-    async click(selector) { if (selector === '#FullScreenClick') sentenceId++; else sentenceId = 0; sendSnapshot(); },
-    async waitForVisible() {}, async waitForHidden() {}, async settle() {},
+    async click(selector) {
+      if (selector === '#Button_ControlPanel_auto') {
+        if (hasMode('auto_key_a') || hasMode('auto_unavailable')) throw new Error('AUTO button is not visible');
+        toggleAuto();
+      } else if (selector === '#FullScreenClick') {
+        if (autoEnabled) toggleAuto();
+        else if (!hasMode('manual_stalled')) sentenceId++;
+        sendSnapshot();
+      } else { sentenceId = 0; sendSnapshot(); }
+    },
+    async pressKey(key) { if (key === 'KeyA' && hasMode('auto_key_a')) toggleAuto(); },
+    async autoState() {
+      const controlButtonVisible = !hasMode('auto_key_a') && !hasMode('auto_unavailable');
+      return { controlButtonVisible, controlButtonActive: controlButtonVisible && autoEnabled,
+        textboxAutoAttr: autoEnabled,
+        ...(hasMode('auto_key_a') ? { bftShortcutAuto: autoEnabled } : {}), isAuto: autoEnabled };
+    },
+    async audioTelemetry() {
+      if (!hasMode('audio_ok') && !hasMode('audio_error') && !hasMode('audio_404')) return [];
+      const channels = [audio('bgm', '/game/bgm/music.ogg'), audio('vocal', '/game/vocal/voice.ogg'),
+        audio('se', '/game/vocal/fx.wav')];
+      if (hasMode('audio_error')) { channels[1].playResolved = false; channels[1].playError = 'NotSupportedError'; }
+      if (hasMode('audio_404')) channels[0].mediaErrorCode = 4;
+      return channels;
+    },
+    async waitForVisible() {}, async waitForHidden() {},
+    async settle(ms) { await new Promise((resolve) => setTimeout(resolve, Math.min(ms, 60))); },
     async probe() {
       return { webgl: { available: true, contextLost: false, renderer: 'Mock GPU' }, stageSize: { width: 1280, height: 720 },
         objects: [
@@ -62,6 +109,8 @@ function mockBrowser({ previewPort }) {
     },
     async screenshot() { return pixel; },
     async close() {
+      clearTimeout(autoTimer);
+      clearTimeout(driftTimer);
       ws?.terminate();
       if (process.env.WEBGAL_TEST_CLOSE_MARKER) await writeFile(process.env.WEBGAL_TEST_CLOSE_MARKER, 'closed');
     },
@@ -69,4 +118,9 @@ function mockBrowser({ previewPort }) {
   return Promise.resolve({ ok: true, session });
 }
 
-void serveStdio(() => createServer({ previewBrowserFactory: mockBrowser }));
+const mockAudioProbeRunner = async (_ffprobePath, filePath) => JSON.stringify(hasMode('audio_invalid_media')
+  ? { streams: [{ codec_type: 'video', codec_name: 'h264' }], format: { duration: '2', filename: filePath } }
+  : { streams: [{ codec_type: 'audio', codec_name: 'vorbis', sample_rate: '44100', channels: 2,
+    channel_layout: 'stereo' }], format: { duration: '2', bit_rate: '128000', size: '32000', filename: filePath } });
+
+void serveStdio(() => createServer({ previewBrowserFactory: mockBrowser, audioProbeRunner: mockAudioProbeRunner }));

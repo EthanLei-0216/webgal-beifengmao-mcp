@@ -64,6 +64,7 @@ export const getProjectVersionInputSchema = z.strictObject({
 
 export type DiscoveryOptions = { configPath?: string; repoRoot?: string; env?: NodeJS.ProcessEnv; configState?: ConfigState;
   localHttp?: Pick<import('../security/index.js').LocalHttpClientOptions, 'fetchImpl' | 'timeoutMs' | 'fileOps'>;
+  audioProbeRunner?: (ffprobePath: string, filePath: string, timeoutMs: number) => Promise<string>;
   previewBrowserFactory?: (options: import('../preview/browser-session.js').BrowserSessionOptions) => Promise<import('../preview/browser-session.js').BrowserLaunchResult> };
 type Engine = z.output<typeof engineSchema>;
 type Markers = z.output<typeof markersSchema>;

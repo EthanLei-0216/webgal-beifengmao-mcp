@@ -36,12 +36,38 @@ export type BrowserSessionOptions = {
   viewport: { width: number; height: number };
   previewBrowserPath?: string;
 };
+export type AutoControlState = {
+  controlButtonVisible: boolean;
+  controlButtonActive: boolean;
+  textboxAutoAttr: boolean;
+  bftShortcutAuto?: boolean;
+  isAuto: boolean;
+};
+export type AudioChannelTelemetry = {
+  channel: 'bgm' | 'vocal' | 'se';
+  srcPath: string;
+  playAttempted: boolean;
+  playResolved?: boolean;
+  playError?: string;
+  readyState: number;
+  networkState: number;
+  paused: boolean;
+  ended: boolean;
+  muted: boolean;
+  volume: number;
+  durationSec?: number;
+  currentTimeSec?: number;
+  mediaErrorCode?: number;
+};
 export type BrowserSession = {
   browserFamily: string;
   browserVersion: string;
   diagnostics: BrowserDiagnostics;
   navigate(url: string, timeoutMs: number): Promise<void>;
   click(selector: string, timeoutMs: number): Promise<void>;
+  pressKey(key: string): Promise<void>;
+  autoState(): Promise<AutoControlState>;
+  audioTelemetry(): Promise<AudioChannelTelemetry[]>;
   waitForVisible(selector: string, timeoutMs: number): Promise<void>;
   waitForHidden(selector: string, timeoutMs: number): Promise<void>;
   settle(ms: number): Promise<void>;
@@ -270,6 +296,89 @@ async function launchBrowser(previewBrowserPath?: string): Promise<BrowserLaunch
   return { ok: false, reasonCode: 'BROWSER_NOT_FOUND', message: 'Microsoft Edge or a supported Chromium browser is not installed' };
 }
 
+export async function collectAutoControlState(page: Pick<Page, 'evaluate'>): Promise<AutoControlState> {
+  const raw = await page.evaluate(() => {
+    const button = document.querySelector<HTMLElement>('#Button_ControlPanel_auto');
+    const bounds = button?.getBoundingClientRect();
+    const style = button ? getComputedStyle(button) : undefined;
+    const controlButtonVisible = !!(bounds && bounds.width > 0 && bounds.height > 0
+      && style?.display !== 'none' && style?.visibility !== 'hidden');
+    const controlButtonActive = !!button?.className.includes('button_on');
+    const textboxAutoAttr = document.querySelector('[data-auto="true"]') !== null;
+    let bftShortcutAuto: boolean | undefined;
+    try {
+      const shortcuts = (window as unknown as { BeifengShortcuts?: { status?: () => { auto?: unknown } } }).BeifengShortcuts;
+      const liveStatus = typeof shortcuts?.status === 'function' ? shortcuts.status() : undefined;
+      if (liveStatus && typeof liveStatus === 'object' && typeof liveStatus.auto === 'boolean') {
+        bftShortcutAuto = liveStatus.auto;
+      } else {
+        const shortcut = JSON.parse(document.documentElement.dataset.bftShortcut ?? 'null') as unknown;
+        if (shortcut && typeof shortcut === 'object' && 'auto' in shortcut
+          && typeof shortcut.auto === 'boolean') bftShortcutAuto = shortcut.auto;
+      }
+    } catch { /* The optional MyGO shortcut marker may be absent or malformed. */ }
+    return { controlButtonVisible, controlButtonActive, textboxAutoAttr,
+      ...(typeof bftShortcutAuto === 'boolean' ? { bftShortcutAuto } : {}),
+      isAuto: controlButtonActive || textboxAutoAttr || bftShortcutAuto === true };
+  });
+  return raw as AutoControlState;
+}
+
+export async function collectAudioTelemetry(page: Pick<Page, 'evaluate'>): Promise<AudioChannelTelemetry[]> {
+  const raw = await page.evaluate(() => {
+    type AudioPlayEntry = { element: HTMLAudioElement; channel: AudioChannelTelemetry['channel'];
+      srcPath?: string; playResolved?: boolean; playError?: string };
+    const root = window as typeof window & { __webgalMcpAudioLog?: AudioPlayEntry[] };
+    const log = Array.isArray(root.__webgalMcpAudioLog) ? root.__webgalMcpAudioLog.slice(-40) : [];
+    const bgm = document.querySelector<HTMLAudioElement>('#currentBgm');
+    const vocal = document.querySelector<HTMLAudioElement>('#currentVocal');
+    const finite = (value: number): number | undefined => Number.isFinite(value) && value >= 0 ? value : undefined;
+    const rawSource = (element: HTMLAudioElement): string =>
+      (element.getAttribute('src') ?? element.querySelector('source[src]')?.getAttribute('src') ?? '').trim();
+    const sourcePath = (element: HTMLAudioElement): string => {
+      try {
+        const attr = rawSource(element);
+        if (!attr || attr.startsWith('data:')) return '';
+        const source = element.currentSrc || attr;
+        const url = new URL(source, document.baseURI);
+        return url.protocol === 'http:' || url.protocol === 'https:' ? url.pathname.slice(0, 300) : '';
+      } catch { return ''; }
+    };
+    const read = (element: HTMLAudioElement, channel: AudioChannelTelemetry['channel'],
+      entry?: AudioPlayEntry): AudioChannelTelemetry => {
+      const activeSrc = sourcePath(element);
+      const durationSec = finite(element.duration);
+      const currentTimeSec = finite(element.currentTime);
+      const mediaErrorCode = activeSrc ? element.error?.code : undefined;
+      return { channel, srcPath: activeSrc || entry?.srcPath || '', playAttempted: !!entry,
+        ...(typeof entry?.playResolved === 'boolean' ? { playResolved: entry.playResolved } : {}),
+        ...(entry?.playError ? { playError: entry.playError.slice(0, 80) } : {}),
+        readyState: element.readyState, networkState: element.networkState,
+        paused: element.paused, ended: element.ended, muted: element.muted, volume: element.volume,
+        ...(durationSec !== undefined ? { durationSec } : {}),
+        ...(currentTimeSec !== undefined ? { currentTimeSec } : {}),
+        ...(mediaErrorCode !== null && mediaErrorCode !== undefined ? { mediaErrorCode } : {}) };
+    };
+    const channels: AudioChannelTelemetry[] = [];
+    for (const [channel, element] of [['bgm', bgm], ['vocal', vocal]] as const) {
+      if (!element || typeof element !== 'object') continue;
+      let latest: AudioPlayEntry | undefined;
+      for (let index = log.length - 1; index >= 0; index--) {
+        if (log[index]?.element === element) { latest = log[index]; break; }
+      }
+      if (sourcePath(element) || latest?.srcPath) channels.push(read(element, channel, latest));
+    }
+    for (const entry of log) {
+      if (!entry?.element || entry.element === bgm || entry.element === vocal) continue;
+      if (!sourcePath(entry.element) && !entry.srcPath) continue;
+      const channel = entry.channel === 'bgm' || entry.channel === 'vocal' ? entry.channel : 'se';
+      channels.push(read(entry.element, channel, entry));
+    }
+    return channels;
+  });
+  return sanitizeServicePayload(raw) as AudioChannelTelemetry[];
+}
+
 export async function createBrowserSession(options: BrowserSessionOptions): Promise<BrowserLaunchResult> {
   const launched = await launchBrowser(options.previewBrowserPath);
   if ('ok' in launched) return launched;
@@ -282,6 +391,55 @@ export async function createBrowserSession(options: BrowserSessionOptions): Prom
       try {
         if (!window.localStorage.getItem('lang')) window.localStorage.setItem('lang', '0');
       } catch { /* Ignore restricted storage contexts. */ }
+      // Observe real scene audio calls without replacing native results or logging empty/data UI sounds.
+      type AudioPlayEntry = { element: HTMLAudioElement; channel: 'bgm' | 'vocal' | 'se';
+        srcPath: string; playResolved?: boolean; playError?: string };
+      const root = window as typeof window & { __webgalMcpAudioLog?: AudioPlayEntry[] };
+      const originalPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function (this: HTMLMediaElement): Promise<void> {
+        let entry: AudioPlayEntry | undefined;
+        try {
+          if (this instanceof HTMLAudioElement) {
+            const rawAttr = (this.getAttribute('src') ?? this.querySelector('source[src]')?.getAttribute('src') ?? '').trim();
+            if (rawAttr && !rawAttr.startsWith('data:')) {
+              let srcPath = '';
+              try {
+                const url = new URL(this.currentSrc || rawAttr, document.baseURI);
+                if (url.protocol === 'http:' || url.protocol === 'https:') srcPath = url.pathname.slice(0, 300);
+              } catch { /* Keep empty when URL parsing fails. */ }
+              if (srcPath) {
+                const log = Array.isArray(root.__webgalMcpAudioLog) ? root.__webgalMcpAudioLog : [];
+                root.__webgalMcpAudioLog = log;
+                entry = { element: this, srcPath,
+                  channel: this.id === 'currentBgm' ? 'bgm' : this.id === 'currentVocal' ? 'vocal' : 'se' };
+                log.push(entry);
+                if (log.length > 40) log.splice(0, log.length - 40);
+              }
+            }
+          }
+        } catch { /* Instrumentation never interrupts playback. */ }
+        let result: Promise<void>;
+        try { result = originalPlay.call(this); }
+        catch (error) {
+          if (entry) entry.playError = error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,50}Error$/.test(error.name)
+            ? error.name : 'Media play threw';
+          throw error;
+        }
+        if (entry) {
+          const observed = entry;
+          try {
+            void result.then(
+              () => { observed.playResolved = true; },
+              (error: unknown) => {
+                observed.playResolved = false;
+                observed.playError = error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,50}Error$/.test(error.name)
+                  ? error.name : 'Media play rejected';
+              },
+            );
+          } catch { /* A custom thenable must not change the native result. */ }
+        }
+        return result;
+      };
     });
     page = await context.newPage();
     const currentPage = page;
@@ -326,6 +484,9 @@ export async function createBrowserSession(options: BrowserSessionOptions): Prom
       browserFamily: browser.browserType().name(), browserVersion: browser.version(), diagnostics,
       async navigate(url, timeoutMs) { await currentPage.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs }); },
       async click(selector, timeoutMs) { await currentPage.locator(selector).first().click({ timeout: timeoutMs }); },
+      async pressKey(key) { await currentPage.keyboard.press(key); },
+      autoState() { return collectAutoControlState(currentPage); },
+      audioTelemetry() { return collectAudioTelemetry(currentPage); },
       async waitForVisible(selector, timeoutMs) { await currentPage.locator(selector).first().waitFor({ state: 'visible', timeout: timeoutMs }); },
       async waitForHidden(selector, timeoutMs) { await currentPage.locator(selector).first().waitFor({ state: 'hidden', timeout: timeoutMs }); },
       async settle(ms) {
