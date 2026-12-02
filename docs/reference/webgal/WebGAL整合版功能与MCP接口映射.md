@@ -278,6 +278,9 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
   - **MyGO 3.2.1 导出与 `scanReport` 结构**：MyGO 3.2.1 工程实测以 `id: "mygo"`, `runtimeParity: true` 完成导出；因 `ProjectAssets.cs` 标准指令集未收录北风猫扩展指令（`setCamera`/`setLighting`/`setHandheld`/`setWind`），真实脚本调用 `setCamera` 会产生 `scanReport.warnings`（项结构为 `{ kind: "custom-command", file: "<指令名>", message, lines, sceneLines }`，`scanWarningCount > 0`），MCP 层将其判定为 `completed_with_warnings`（`deliveryPassed: false`）并单列命令与单 worker 缓解状态。
   - **字幕后处理告警**：向 `POST /api/jobs` 传入无法解析的音乐锚点或异常字幕源时，导出服务主视频仍可报 `state: "completed"` 并在 `result.subtitleWarning` 记录告警；MCP 层已实测验证将其硬拦为 `subtitleGate: "failed"` / `deliveryStatus: "failed"`。
 - **协同边界**：WebVideo+ 导出服务按自身 `shared-assets.json` 解析 `__shared` 引用，不读取 MCP `sharedAssetRoots`；工程启用 `video-project.json` 且 `useMusicTimeline: true` 时，`replaceGameBgm: true` 会替换剧本 BGM。导出活跃期间，MCP 离线写守卫检测到 `queued`/`running` 任务即返回 `EXPORT_JOB_ACTIVE` 拒绝写入。
+- **阶段 7 L4 / M3 实机运行补充（2026-12-02）**：
+  - `请点我启动.exe` 启动器窗口可见与 HTTP 服务就绪并不同步，重复启动会拉起多个服务实例，且关闭桌面窗口后偶发遗留死 PID 发现文件（`get_export_capabilities` 返回 `stale_discovery`）；调用方应以 `get_export_capabilities` 返回 `service.status === "running"` 判定服务就绪，而非仅凭窗口或进程。
+  - `POST /api/jobs/{id}/continue` 重新入队时，WebVideo+（`QueueService.cs:133`）会将 `approvedScanDigest` 写入 `request.json` 同时将 `status.json` 的 `scanReport` 暂时置空，待 runner 执行后再回写 `scanReport.issues`；MCP 侧已在 `control_export_job(action: "continue")` 即时返回与所有 `issueCount > 0` 非 `needs_attention` 态直接标为 `scanGate: "degraded_skipped_missing"`（进行中 `deliveryStatus` 仍保持 `in_progress`，终态落为 `failed`），消除即时返回误显 `passed` 的混淆。
 
 ## 5. 可调用能力与 Agent 工作流的边界
 

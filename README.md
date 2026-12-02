@@ -1,6 +1,6 @@
 # WebGAL 北风猫整合版 MCP Server
 
-这是独立于 WebGAL 安装目录的本地 MCP Server。目前提供 24 个工具：2 个基础设施工具、18 个只读业务工具（含备份盘点与恢复差异预览）和 4 个单文件离线受控写入/恢复工具，可在本地显式授权范围内读取或受控修改已保存的 WebGAL 工程文件。写入与恢复工具仅支持离线模式（检测到本机服务运行时默认拒绝覆写），不触发运行中服务的写入或后台任务。
+这是独立于 WebGAL 安装目录的本地 `stdio` MCP Server。目前提供 **33 个工具**（覆盖基础设施、只读盘点与剧本解析规划、离线受控工程创建/写入/素材导入/备份回退、演出预览同步与隔离播放器取证、以及 WebVideo+ 视频导出闭环与随包 `ffprobe` 成品核查），全部在本地显式授权目录边界（`config/local.json`，示例见 [local.example.json](config/local.example.json)）内运行。工程写入、创建与恢复仅支持离线模式（检测到本机服务运行或活动导出任务时默认拒绝覆写）；视频导出与预览同步仅连接已运行的本机回环服务并核验物理目录绑定。
 
 ## 环境与安装
 
@@ -35,11 +35,13 @@ npm start
 | 类别 | 工具 | 当前能力 |
 |---|---|---|
 | 基础设施 | `ping`、`echo` | 连通性与原样回显验证 |
-| 工程与素材读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`read_config`、`list_assets`、`list_shared_libraries`、`resolve_shared_asset`、`inspect_model`、`read_local_presets` | 读取已保存的工程、场景、配置、素材、模型和静态预设 |
-| 剧本检查 | `validate_script`、`inspect_script_state`、`check_asset_dependencies` | 静态校验剧本、舞台状态和素材引用 |
-| 只读规划与缓存 | `plan_scene_patch`、`plan_batch_edit`、`read_cached_timing` | 生成内存中的修改计划，读取已保存的时间缓存 |
-| 单文件离线受控写入 | `commit_scene_patch`、`create_scene`、`update_config` | 离线单文件剧本修改、新建场景与配置更新（含基线哈希校验、自动备份与读回复验） |
+| 工程与素材读取 | `list_projects`、`get_project_version`、`list_scenes`、`read_scene`、`read_config`、`list_assets`、`list_shared_libraries`、`resolve_shared_asset`、`inspect_model`、`read_local_presets` | 读取已保存的工程、场景、配置、素材、模型、静态预设与安装引擎/模板 |
+| 剧本检查 | `validate_script`、`inspect_script_state`、`check_asset_dependencies` | 静态校验剧本（含常见误写命令提示）、舞台状态和跨场景素材引用 |
+| 只读规划与缓存 | `plan_scene_patch`、`plan_batch_edit`、`read_cached_timing` | 生成内存中的局部/批量修改计划，读取已保存的时间缓存与静态估算 |
+| 离线受控创建与写入 | `create_project`、`upload_asset`、`commit_scene_patch`、`create_scene`、`update_config` | 离线创建工程、导入单文件素材、修改/新建场景与更新配置（含基线哈希校验、自动备份与读回复验） |
 | 备份与回退 | `list_backups`、`preview_restore_diff`、`restore_backup` | 盘点兼容备份、预览恢复差异及离线受控回退（先存当前快照） |
+| 演出与预览验证 | `sync_editor_preview`、`verify_scene_playback` | 同步运行中 Terre 嵌入预览，或在隔离无头 Edge 中实机取证（截图、手点/AUTO/音频遥测+随包 `ffprobe`、关键帧归因） |
+| 视频导出闭环 | `get_export_capabilities`、`queue_export`、`get_export_job`、`control_export_job`、`verify_export_file` | 探测导出能力、幂等入队、状态/质量门禁查询、取消/重试/缺素材确认继续及离线/联动成品媒体核查（落盘限于 `exportRoots`） |
 
 ## 用 MCP Inspector 调试
 
