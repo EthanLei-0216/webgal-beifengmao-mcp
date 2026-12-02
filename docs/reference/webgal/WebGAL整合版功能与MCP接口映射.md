@@ -265,6 +265,20 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
   - **同拍 `setTransform` / `setAnimation` 覆盖与淡入键区分**：在同一 `-next` 拍对同一目标同时下发 `setTransform(position.x: 4000, duration: 0)` 与 `setAnimation:shake` 时，`shake.json` 首帧 `position: { x: 0, y: 0 }` 会立即覆盖 `x: 4000`；另在 `PIXIapp.stageAnimations` 中须区分入场/退场淡入键（`*-softin` / `*-softoff`）与 `setAnimation` 键（`${target}-${name}-${duration}`）。
   - **桌面窗口关闭后发现文件偶发残留**：通过关闭桌面窗口退出 `请点我启动.exe` 时，偶发遗留含死 PID 的 `public/assets/video-export-service.json`，离线写守卫须持续通过存活探测识别为 `offline_stale_discovery`。
 
+### 阶段 7 视频导出闭环与 WebVideo+ `0.6.71` 实机实测补充（2026-12-02）
+
+- **导出路由、幂等与控制动作**：
+  - `POST /api/jobs` 支持任务级 `outputDir` 与 `fileName`（无需先改全局输出目录），重名时服务端自动追加 ` (2)` 后缀；非 `subtitles` 任务除落盘产物外还会写入同名 `.json` sidecar 并更新 `stateDir/last-output.json` 与 `stateDir/settings.json`。
+  - `requestId` 须为标准 36 位 UUID，服务端对规范化请求 JSON 计算 SHA-256 去重：相同载荷返回原任务 ID，异体复用返回 `400 "请求编号已用于不同任务"`；`GET /api/jobs/by-request/{requestId}` 可在超时后安全对账。
+  - 任务控制路由为 `POST /api/jobs/{uuid}/{cancel|retry|continue}`：其中 `continue` 仅在 `state === "needs_attention"` 且 `scanReport.complete === true && scanReport.canContinue === true` 时有效，继续导出后会跳过缺失素材并保留 `scanReport.issues`（属降级完成而非干净交付）；`requiresNewExport === true` 表示临时工作目录已清理，无法 `retry`，须重新入队。
+- **状态结构、静音导出与引擎回退真实行为**：
+  - `GET /api/jobs/{id}/status`（`JobSummary`）中 `includeBackground`、`transparentFormat`、`subtitle`、`subtitleWarning`、`media` 与 `engine` 均位于 `job.result` 下（而非顶层）；`audio` 与 `subtitles` 两种导出不生成 `result.engine`。
+  - 静音 `full` MP4 导出时 FFmpeg 使用 `-an`（成品含 0 条音轨），媒体核查须结合 `result.media.streams` 判断是否期望音轨，而非假设所有 `full` MP4 均含音轨；透明 `dialog` MOV 实测输出 `yuva444p12le`（带 alpha）；软字幕嵌入实测生成 `mov_text` 字幕轨。
+  - **Official WebGAL 4.6.4 内置运行时行为**：参考安装中 `<WEBGAL_INSTALL_ROOT>/assets/templates/WebGAL_Template/assets/index-*.js` 不包含 `__wgProbe` 导出探针，故 `EngineAdapter.Select` 对官方 4.6.4 工程必然选用自带同版本探针运行时（`id: "webgal"`, `version: "4.6.4"`, `sourceKind: "bundled-runtime"`, `runtimeParity: false`，原因明确为“外部 WebGAL 运行时缺少完整导出探针，改用内置 WebGAL 4.6.4 运行时”）。MCP 层仅对该精确官方 4.6.4 探针原因放行 `engineGate`（保留原始字段与 `note` 透明披露），而对其余任何回退（含补丁失败、版本不匹配及一切 MyGO `mygo-derivative-runtime` 回退）继续硬拦为 `fallback_detected`。
+  - **MyGO 3.2.1 导出与 `scanReport` 结构**：MyGO 3.2.1 工程实测以 `id: "mygo"`, `runtimeParity: true` 完成导出；因 `ProjectAssets.cs` 标准指令集未收录北风猫扩展指令（`setCamera`/`setLighting`/`setHandheld`/`setWind`），真实脚本调用 `setCamera` 会产生 `scanReport.warnings`（项结构为 `{ kind: "custom-command", file: "<指令名>", message, lines, sceneLines }`，`scanWarningCount > 0`），MCP 层将其判定为 `completed_with_warnings`（`deliveryPassed: false`）并单列命令与单 worker 缓解状态。
+  - **字幕后处理告警**：向 `POST /api/jobs` 传入无法解析的音乐锚点或异常字幕源时，导出服务主视频仍可报 `state: "completed"` 并在 `result.subtitleWarning` 记录告警；MCP 层已实测验证将其硬拦为 `subtitleGate: "failed"` / `deliveryStatus: "failed"`。
+- **协同边界**：WebVideo+ 导出服务按自身 `shared-assets.json` 解析 `__shared` 引用，不读取 MCP `sharedAssetRoots`；工程启用 `video-project.json` 且 `useMusicTimeline: true` 时，`replaceGameBgm: true` 会替换剧本 BGM。导出活跃期间，MCP 离线写守卫检测到 `queued`/`running` 任务即返回 `EXPORT_JOB_ACTIVE` 拒绝写入。
+
 ## 5. 可调用能力与 Agent 工作流的边界
 
 ### 5.1 MCP 应暴露为可调用能力的数据动作
@@ -275,7 +289,7 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 | 生成与修改 | `create_project`、`validate_script`、`plan_scene_patch`、`commit_scene_patch`、`create_scene`、`upload_asset`、`update_config` | 改前/改后差异、解析结果、受影响场景、`appliedState`、`retryable`、备份 ID、创建任务状态与落盘核验；改写已有文本须验证预期 `sha256`。 |
 | 演出检查 | `inspect_script_state`、`check_asset_dependencies`、`read_effect_catalog`、`read_cached_timing`、`run_timing_analysis`（有副作用任务）、`preview_at_statement` | 可机器核查的错误与警告、目标句定位、是否真正取得预览（区分只读读取时间与入队分析任务）。 |
 | 批量制作 | `plan_batch_edit`（`id_completion`、`expression_prep`、`auto_exit`、`filter_change`、`batch_next`） | 五套规则统一为只读变更计划，先于提交；每项标明具体原句与选区。 |
-| 视频导出 | `get_export_capabilities`、`queue_export`、`get_export_job`、`cancel_or_retry_job`、`verify_export_file` | 任务 ID、状态、`subtitleWarning` / `scanWarningCount` / 实际引擎信息、交付输出位置及媒体信息。 |
+| 视频导出 | `get_export_capabilities`、`queue_export`、`get_export_job`、`control_export_job`、`verify_export_file` | 任务 ID、状态、`subtitleWarning` / `scanWarningCount` / 实际引擎信息、交付输出位置及媒体信息。 |
 | 回退 | `list_backups`、`preview_restore_diff`、`restore_backup` | 目标版本、场景与差异；恢复前校验当前 `sha256` 并保存当前版本。 |
 
 这些是 **MCP 设计候选名称**，不是已经存在的本机路由。WebVideo+ 的 `WebVideoProject.commit` 展示了整合版内部的写入事务顺序：解析计划、冲刷编辑缓冲区、比对磁盘内容、备份、提交、再读回；运行中的 `video-project.json` 与任务状态文件也不应绕过状态直接改写。MCP 层的工具描述、读写分离、参数校验与受控写入规范已统一沉淀至 [开发规范](../../development/开发规范.md)。
