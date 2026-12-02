@@ -208,9 +208,9 @@ async function tokenFor(state: ConfigState, options: DiscoveryOptions = {}): Pro
 }
 function jobView(job: Record<string, unknown>, state: ConfigState, token: string | undefined,
   projection: Awaited<ReturnType<typeof projectAuthorizedExportPath>>, projectEngineFamily?: string,
-  artifactCheck?: 'passed' | 'failed' | 'unverified', ffprobeAvailable?: boolean) {
+  artifactCheck?: 'passed' | 'failed' | 'unverified', ffprobeAvailable?: boolean, continuedSkippedMissing?: boolean) {
   if (!validJobId(job.id)) throw new Error('Invalid export job ID');
-  const evaluated = evaluateExportJob(job, { token, outputAuthorized: projection.authorized, projectEngineFamily, artifactCheck, ffprobeAvailable });
+  const evaluated = evaluateExportJob(job, { token, outputAuthorized: projection.authorized, projectEngineFamily, artifactCheck, ffprobeAvailable, continuedSkippedMissing });
   const output = projection.authorized
     ? { authorized: true as const, exportRootId: projection.exportRootId, relativePath: projection.relativePath, readablePath: projection.readablePath }
     : projection;
@@ -562,7 +562,10 @@ export async function controlExportJob(input: z.output<typeof controlExportJobIn
     if (!job) return businessError('JOB_NOT_FOUND', 'Export job disappeared after control request');
   }
   let view;
-  try { view = jobView(job, state, await tokenFor(state, options), await projectAuthorizedExportPath(state, job.output)); }
+  try {
+    view = jobView(job, state, await tokenFor(state, options), await projectAuthorizedExportPath(state, job.output),
+      undefined, undefined, undefined, input.action === 'continue' && !alreadyTerminal);
+  }
   catch { return businessError('RESPONSE_INVALID', 'Export job status is invalid'); }
   return structuredResult(controlExportJobOutputSchema, { jobId: input.jobId, action: input.action,
     appliedState: alreadyTerminal ? 'not_applied' : 'applied', alreadyTerminal, job: view,

@@ -65,6 +65,19 @@ function exportBlocker(item: Statement): boolean {
   return CONTROL_FLOW_COMMANDS.has(item.command) && !(item.command === 'choose' && analyzeChooseStatement(item).isSingleLineHint)
     || item.command === 'changeScene' && item.rawArgs.length > 0 || item.args.when !== undefined || item.args.userForward === true;
 }
+const COMMON_COMMAND_ALIASES: Record<string, string> = {
+  playbgm: 'bgm',
+  stopbgm: 'bgm:none',
+  playse: 'playEffect',
+  playsound: 'playEffect',
+  playvocal: 'say (or -<vocalFile>)',
+  playvoice: 'say (or -<vocalFile>)',
+  setbg: 'changeBg',
+  showbg: 'changeBg',
+  setfigure: 'changeFigure',
+  showfigure: 'changeFigure',
+  hidefigure: 'changeFigure:none',
+};
 function validate(statements: Statement[], parseIssues: { startLine: number; endLine: number; code: string; message: string }[], family: z.output<typeof engineFamily>) {
   const all: Diagnostic[] = [];
   for (const issue of parseIssues) add(all, 'error', issue.code, issue, issue.message);
@@ -79,9 +92,16 @@ function validate(statements: Statement[], parseIssues: { startLine: number; end
     if (item.command === 'setFilter') add(all, 'warning', 'noop_command_set_filter', item, 'setFilter parses but has no effect in the reference installation');
     if (item.fellBackToSay) {
       const raw = item.commandRaw;
-      const exact = [...KNOWN_COMMANDS].find((known) => known.toLowerCase() === raw.toLowerCase());
-      const typo = /^[A-Za-z_][A-Za-z0-9_]{3,}$/.test(raw) && [...KNOWN_COMMANDS].some((known) => levenshtein(raw.toLowerCase(), known.toLowerCase()) <= 2);
-      if (exact || raw === 'changeFigureDiff' || typo) add(all, 'warning', exact ? 'command_case_mismatch_fallback_to_say' : raw === 'changeFigureDiff' ? 'unsupported_command_fallback_to_say' : 'suspected_command_typo_fallback_to_say', item, 'Unknown command prefix falls back to dialogue');
+      const lower = raw.toLowerCase();
+      const exact = [...KNOWN_COMMANDS].find((known) => known.toLowerCase() === lower);
+      const alias = COMMON_COMMAND_ALIASES[lower];
+      const typo = /^[A-Za-z_][A-Za-z0-9_]{3,}$/.test(raw) && [...KNOWN_COMMANDS].some((known) => levenshtein(lower, known.toLowerCase()) <= 2);
+      if (exact || raw === 'changeFigureDiff' || alias || typo) {
+        add(all, 'warning',
+          exact ? 'command_case_mismatch_fallback_to_say' : raw === 'changeFigureDiff' ? 'unsupported_command_fallback_to_say' : 'suspected_command_typo_fallback_to_say',
+          item, 'Unknown command prefix falls back to dialogue',
+          alias ? `Did you mean '${alias}'?` : exact ? `Did you mean '${exact}'?` : undefined);
+      }
     }
     if (BEIFENG_COMMANDS.includes(item.command as typeof BEIFENG_COMMANDS[number])) {
       if (family === 'webgal') add(all, 'warning', 'beifeng_extension_on_official_engine', item, 'Beifeng extension is unavailable in bundled official WebGAL 4.6.4');

@@ -179,7 +179,7 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
     inputSchema: restoreBackupInputSchema, outputSchema: restoreBackupOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => restoreBackup(input, discoveryOptions));
 
-  server.registerTool('create_project', { description: 'Create a new WebGAL project offline inside an authorized collection project root from installed official or derivative templates, with staging, cleanup on failure, and post-write verification. Does not overwrite existing projects, contact running services, or modify installRoot.',
+  server.registerTool('create_project', { description: 'Create a new WebGAL project offline inside an authorized collection project root from installed official or derivative templates, with staging, cleanup on failure, and post-write verification. skipAssets: true skips large default media while still copying the engine runtime shell (~60-230 MB) and clearing Title_img (leaving GUI card cover blank until set). Does not overwrite existing projects, contact running services, or modify installRoot.',
     inputSchema: createProjectInputSchema, outputSchema: createProjectOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => createProject(input, discoveryOptions));
   server.registerTool('upload_asset', { description: 'Write one new asset file offline into game/<category>/ of an authorized WebGAL project from an authorized shared/project file or bounded inline content, with readback SHA-256 verification. Does not overwrite existing assets, edit scenes/config/animationTable.json, or verify media playback or multi-file model completeness.',
@@ -193,7 +193,7 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
     inputSchema: verifyScenePlaybackInputSchema, outputSchema: verifyScenePlaybackOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } }, async (input) => verifyScenePlayback(input, discoveryOptions));
 
-  server.registerTool('get_export_capabilities', { description: 'Inspect configured export roots, bundled ffprobe availability, local WebVideo+ service options, and optional saved project export readiness.',
+  server.registerTool('get_export_capabilities', { description: 'Inspect configured export roots, bundled ffprobe availability, local WebVideo+ service options, and optional saved project export readiness. Prefer service.status === "running" here rather than launcher window visibility to confirm service readiness.',
     inputSchema: getExportCapabilitiesInputSchema, outputSchema: getExportCapabilitiesOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => getExportCapabilities(input, discoveryOptions));
   server.registerTool('queue_export', { description: 'Queue one saved scene export with authorized output, deterministic settings, project binding, and request ID reconciliation. Enqueueing does not verify rendering.',

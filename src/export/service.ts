@@ -63,7 +63,7 @@ function issueList(value: unknown, token?: string) {
 
 export function evaluateExportJob(job: Record<string, unknown>, options: {
   token?: string; artifactCheck?: ArtifactCheck; ffprobeAvailable?: boolean; outputAuthorized?: boolean;
-  projectEngineFamily?: string;
+  projectEngineFamily?: string; continuedSkippedMissing?: boolean;
 } = {}) {
   const token = options.token;
   const rawState = job.state;
@@ -94,7 +94,7 @@ export function evaluateExportJob(job: Record<string, unknown>, options: {
   }
   warningBreakdown.otherCount += Math.max(0, warningCount - warnings.count);
   const scanGate = { status: state === 'needs_attention' ? 'failed_needs_attention' as const
-    : state === 'completed' && issueCount > 0 ? 'degraded_skipped_missing' as const
+    : issueCount > 0 || options.continuedSkippedMissing === true ? 'degraded_skipped_missing' as const
       : warningCount > 0 ? 'warning' as const : 'passed' as const,
     issueCount, warningCount, canContinue: scan.canContinue === true,
     ...(scan.complete === true && scan.canContinue === true && validHash(scan.digest, token)

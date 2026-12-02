@@ -107,6 +107,11 @@ test('validate_script covers diagnostics, fallback, engine warnings, labels, blo
   assert.ok(extras.diagnostics.some((d) => d.code === 'runtime_variable_interpolation'));
   const bad = value(await validateScript(validateScriptInputSchema.parse({ scenePath: 'start.txt', scriptText: 'x', projectId: 'project' }), f.options));
   assert.equal(bad.errorCode, 'INVALID_ARGUMENTS');
+  const aliasCheck = value(await validate('playBgm:theme.mp3;\nsetBg:room.png;\nAlice:正常台词;\n中文角色:正常台词;\n'));
+  const aliasDiags = aliasCheck.diagnostics.filter((d) => d.code === 'suspected_command_typo_fallback_to_say');
+  assert.equal(aliasDiags.length, 2);
+  assert.match(aliasDiags[0].detail, /'bgm'/);
+  assert.match(aliasDiags[1].detail, /'changeBg'/);
 });
 
 test('saved scene exposes only original-byte hash and external engine fallback', async (t) => {

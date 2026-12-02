@@ -280,6 +280,10 @@ test('job status, polling, list filtering, controls, and quality gates preserve 
   const continued = value(await call(controlExportJob, controlExportJobInputSchema,
     { jobId: JOB_ID, action: 'continue', expectedScanDigest: digest.toUpperCase(), acknowledgeSkippedMissingAssets: true }, f.options));
   assert.equal(continued.appliedState, 'applied'); assert.equal(job.state, 'queued');
+  assert.equal(continued.job.qualityGates.scanGate.status, 'degraded_skipped_missing');
+  assert.equal(continued.job.deliveryStatus, 'in_progress');
+  // Clear issues before testing normal cancel/retry/completed paths below.
+  job.scanReport = { complete: true, canContinue: false, issues: [], warnings: [] };
   const canceled = value(await call(controlExportJob, controlExportJobInputSchema,
     { jobId: JOB_ID, action: 'cancel' }, f.options));
   assert.equal(canceled.job.serviceLayer.state, 'canceled');
