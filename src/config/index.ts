@@ -133,6 +133,19 @@ export async function loadLocalConfig(
   }
   const sharedAssetRoots = await Promise.all((raw.sharedAssetRoots ?? []).map(async (r) => ({ ...r, path: await directoryRealPath(r.path) })));
   const exportRoots = await Promise.all((raw.exportRoots ?? []).map(async (r) => ({ ...r, path: await directoryRealPath(r.path) })));
+  if (installRoot) {
+    for (const root of exportRoots) {
+      if (samePath(root.path, installRoot) || within(root.path, installRoot)) {
+        throw new ConfigError('Export root cannot be or contain the installation root');
+      }
+      if (within(installRoot, root.path)) {
+        const relative = path.relative(installRoot, root.path).replace(/\\/g, '/');
+        if (isProtectedInstallRelativePath(relative)) {
+          throw new ConfigError('Export root cannot target protected installation program directories');
+        }
+      }
+    }
+  }
   return { status: 'configured', config: { projectRoots, installRoot, previewBrowserPath, sharedAssetRoots, exportRoots } };
 }
 

@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
 import type { ConfigState } from '../config/index.js';
+import { defaultFfprobeRunner, parseExportProbeOutput } from '../media/ffprobe.js';
 import { createPathAuthorizer, PathSecurityError, resolveToolInputPath, sanitizeLocalHttpText } from '../security/index.js';
 import type { DiscoveryOptions } from '../tools/project-discovery.js';
 import { hasRuntimeVariable, type Statement } from '../webgal/script-parser.js';
@@ -98,51 +98,25 @@ async function resolveAudioFile(
   }
 }
 
-function defaultAudioProbeRunner(ffprobePath: string, filePath: string, timeoutMs: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(ffprobePath,
-      ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', filePath],
-      { shell: false, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true },
-      (error, stdout) => error ? reject(error) : resolve(stdout));
-  });
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
-function number(value: unknown, integer = false): number | undefined {
-  if (typeof value !== 'number' && typeof value !== 'string') return undefined;
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0 || (integer && !Number.isSafeInteger(parsed))) return undefined;
-  return parsed;
-}
-
-function mediaName(value: unknown): string | undefined {
-  return typeof value === 'string' && /^[A-Za-z0-9_.+()\-]{1,100}$/.test(value) ? value : undefined;
-}
-
 function parsedProbe(reference: AudioReference, resolvedVia: 'project' | 'shared', stdout: string): ProbedAudioFile {
-  let payload: Record<string, unknown> | undefined;
-  try { payload = record(JSON.parse(stdout)); } catch { /* Invalid ffprobe output. */ }
-  if (!payload || !Array.isArray(payload.streams)) {
+  const probe = parseExportProbeOutput(stdout);
+  if (probe.probeStatus !== 'ok') {
     return { ...reference, resolvedVia, probeStatus: 'invalid_media', error: sanitizeLocalHttpText('ffprobe returned invalid media metadata') };
   }
-  const audio = payload.streams.map(record).find((stream) => stream?.codec_type === 'audio');
+  const audio = probe.audioStreams[0];
   if (!audio) {
     return { ...reference, resolvedVia, probeStatus: 'invalid_media', hasAudioStream: false,
       error: sanitizeLocalHttpText('No audio stream was reported') };
   }
-  const format = record(payload.format);
-  const durationSec = number(format?.duration) ?? number(audio.duration);
+  const durationSec = probe.format?.durationSec ?? audio.durationSec;
   const metadata = {
-    ...(mediaName(audio.codec_name) ? { codecName: mediaName(audio.codec_name) } : {}),
-    ...(number(audio.sample_rate, true) !== undefined ? { sampleRateHz: number(audio.sample_rate, true) } : {}),
-    ...(number(audio.channels, true) !== undefined ? { channels: number(audio.channels, true) } : {}),
-    ...(mediaName(audio.channel_layout) ? { channelLayout: mediaName(audio.channel_layout) } : {}),
+    ...(audio.codecName ? { codecName: audio.codecName } : {}),
+    ...(audio.sampleRateHz !== undefined ? { sampleRateHz: audio.sampleRateHz } : {}),
+    ...(audio.channels !== undefined ? { channels: audio.channels } : {}),
+    ...(audio.channelLayout ? { channelLayout: audio.channelLayout } : {}),
     ...(durationSec !== undefined ? { durationSec } : {}),
-    ...(number(format?.bit_rate ?? audio.bit_rate, true) !== undefined ? { bitRateBps: number(format?.bit_rate ?? audio.bit_rate, true) } : {}),
-    ...(number(format?.size, true) !== undefined ? { sizeBytes: number(format?.size, true) } : {}),
+    ...(probe.format?.bitRateBps ?? audio.bitRateBps ? { bitRateBps: probe.format?.bitRateBps ?? audio.bitRateBps } : {}),
+    ...(probe.format?.sizeBytes !== undefined ? { sizeBytes: probe.format.sizeBytes } : {}),
   };
   if (durationSec !== undefined && durationSec <= 0) {
     return { ...reference, resolvedVia, probeStatus: 'invalid_media', hasAudioStream: true, ...metadata,
@@ -159,7 +133,7 @@ export async function probeReferencedAudioFiles(
   const authorizer = createPathAuthorizer(configState);
   let ffprobePath: string | undefined;
   try { ffprobePath = await authorizer.installFfprobePath(); } catch { /* Missing bundled probe is a reported limit. */ }
-  const runner = options.audioProbeRunner ?? defaultAudioProbeRunner;
+  const runner = options.audioProbeRunner ?? defaultFfprobeRunner;
   const references = extractAudioReferences(statements, upToLine);
   const files = await Promise.all(references.map(async (reference): Promise<ProbedAudioFile> => {
     const visible = { ...reference, ref: safeRef(reference.ref) };

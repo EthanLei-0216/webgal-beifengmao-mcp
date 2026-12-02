@@ -116,13 +116,13 @@ async function fixture(t) {
     setTerreMode(mode) { terreMode = mode; } };
 }
 
-test('real stdio advertises 28 tools and the preview synchronization contract', { timeout: 15000 }, async () => {
+test('real stdio advertises 33 tools and the preview synchronization contract', { timeout: 15000 }, async () => {
   const client = new Client({ name: 'preview-sync-test', version: '1' });
   const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'dist', 'index.js')], cwd: root });
   try {
     await client.connect(transport);
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 28);
+    assert.equal(tools.length, 33);
     const tool = tools.find((item) => item.name === 'sync_editor_preview');
     assert.ok(tool);
     assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false });

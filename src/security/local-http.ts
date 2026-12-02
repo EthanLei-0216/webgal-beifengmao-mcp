@@ -94,6 +94,7 @@ const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const STRICT_LOOPBACK_ORIGIN_RE = /^http:\/\/127\.0\.0\.1:(\d{1,5})\/?$/;
 const TOKEN_RE = /^[a-fA-F0-9]{16,256}$/;
 const SERVICE_ID_RE = /^[a-fA-F0-9-]{8,64}$/;
+const UUID_SEGMENT = '[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}';
 
 const ALLOWED_GET_EXACT = new Set([
   '/health',
@@ -111,11 +112,12 @@ const ALLOWED_GET_EXACT = new Set([
 ]);
 
 const ALLOWED_GET_PATTERNS = [
-  /^\/api\/jobs\/[a-fA-F0-9-]{36}\/status$/,
-  /^\/api\/jobs\/by-request\/[a-fA-F0-9-]+$/,
+  new RegExp(`^/api/jobs/${UUID_SEGMENT}/status$`),
+  new RegExp(`^/api/jobs/by-request/${UUID_SEGMENT}$`),
   /^\/api\/timing\/[a-fA-F0-9-]+$/,
   /^\/api\/project-create\/[a-fA-F0-9]{32}$/,
 ];
+const ALLOWED_POST_PATTERNS = [new RegExp(`^/api/jobs/${UUID_SEGMENT}/(?:cancel|retry|continue)$`)];
 
 const ALLOWED_POST_EXACT = new Set([
   '/api/config',
@@ -270,7 +272,7 @@ export function validateServiceRoute(method: ServiceHttpMethod, routePath: strin
   }
   const allowed = method === 'GET'
     ? ALLOWED_GET_EXACT.has(routePath) || ALLOWED_GET_PATTERNS.some((pattern) => pattern.test(routePath))
-    : ALLOWED_POST_EXACT.has(routePath);
+    : ALLOWED_POST_EXACT.has(routePath) || ALLOWED_POST_PATTERNS.some((pattern) => pattern.test(routePath));
   if (!allowed) throw new LocalHttpError('ROUTE_NOT_ALLOWED', `Service route ${method} ${routePath} is not on the allowlist`);
   return routePath;
 }
@@ -437,7 +439,7 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
     method: ServiceHttpMethod,
     routePath: string,
     body?: Record<string, unknown>,
-    opts: { attachAuth: boolean; origin?: string } = { attachAuth: true },
+    opts: { attachAuth: boolean; origin?: string; timeoutMs?: number } = { attachAuth: true },
   ): Promise<unknown> {
     const validatedRoute = validateServiceRoute(method, routePath);
     const { origin } = validateLocalServiceBaseUrl(discovery.baseUrl);
@@ -462,7 +464,7 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
         headers,
         ...(payload !== undefined ? { body: payload } : {}),
         redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.min(60_000, Math.max(100, opts.timeoutMs ?? timeoutMs))),
       });
     } catch (error) {
       throw classifyFetchFailure(error, secrets);
@@ -535,13 +537,13 @@ export function createWebVideoHttpClient(configState: ConfigState, options: Loca
     method: ServiceHttpMethod,
     routePath: string,
     body?: Record<string, unknown>,
-    opts: { origin?: string } = {},
+    opts: { origin?: string; timeoutMs?: number } = {},
   ): Promise<{ health: ServiceHealth; data: unknown }> {
     validateServiceRoute(method, routePath);
     const discovery = await readWebVideoDiscovery(configState, { fileOps: options.fileOps });
     const health = await verifyHealthWithDiscovery(discovery);
     const attachAuth = routePath !== '/health';
-    const data = await sendRaw(discovery, method, routePath, body, { attachAuth, origin: opts.origin });
+    const data = await sendRaw(discovery, method, routePath, body, { attachAuth, origin: opts.origin, timeoutMs: opts.timeoutMs });
     return { health, data };
   }
 

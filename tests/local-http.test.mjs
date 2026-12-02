@@ -129,6 +129,8 @@ test('target URL and route allowlist reject external hosts, ::1, localhost, IP t
   assert.equal(validateServiceRoute('GET', '/health'), '/health');
   assert.equal(validateServiceRoute('GET', '/api/jobs/12345678-1234-1234-1234-123456789abc/status'), '/api/jobs/12345678-1234-1234-1234-123456789abc/status');
   assert.equal(validateServiceRoute('POST', '/api/authoring/read'), '/api/authoring/read');
+  for (const action of ['cancel', 'retry', 'continue'])
+    assert.equal(validateServiceRoute('POST', `/api/jobs/12345678-1234-1234-1234-123456789abc/${action}`), `/api/jobs/12345678-1234-1234-1234-123456789abc/${action}`);
 
   for (const [method, route] of [
     ['GET', '/api/cache-directory'],
@@ -136,6 +138,15 @@ test('target URL and route allowlist reject external hosts, ::1, localhost, IP t
     ['POST', '/api/shutdown'],
     ['POST', '/api/project-delete'],
     ['POST', '/api/dialog/folder'],
+    ['POST', '/api/subtitles/open-editor'],
+    ['POST', '/api/settings'],
+    ['POST', '/api/jobs/clear-history'],
+    ['POST', '/api/jobs/12345678-1234-1234-1234-123456789abc/delete'],
+    ['POST', '/api/jobs/12345678-1234-1234-1234-123456789abc/log'],
+    ['POST', '/api/jobs/12345678-1234-1234-1234-123456789abc/open'],
+    ['POST', '/api/jobs/12345678-1234-1234-1234-123456789abc/folder'],
+    ['POST', '/api/jobs/not-a-uuid/cancel'],
+    ['GET', '/api/jobs/not-a-uuid/status'],
     ['POST', '/api/log'],
     ['POST', '/health'],
     ['GET', '/api/config?evil=1'],
@@ -225,6 +236,10 @@ test('real loopback mock HTTP enforces health-before-auth, no-redirect token pro
       setTimeout(() => { if (!res.writableEnded) res.end('{}'); }, 1500).unref();
       return;
     }
+    if (mode === 'slow') {
+      setTimeout(() => { if (!res.writableEnded) res.end('{"ok":true}'); }, 400).unref();
+      return;
+    }
     if (mode === 'unauthorized') {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
@@ -298,6 +313,11 @@ test('real loopback mock HTTP enforces health-before-auth, no-redirect token pro
     client.requestJson('GET', '/api/config'),
     (err) => err instanceof LocalHttpError && err.code === 'REQUEST_TIMEOUT',
   );
+
+  // A single API request may exceed the client's default timeout without changing health checks.
+  mode = 'slow';
+  await assert.rejects(client.requestJson('GET', '/api/config'), (err) => err instanceof LocalHttpError && err.code === 'REQUEST_TIMEOUT');
+  assert.equal((await client.requestJson('GET', '/api/config', undefined, { timeoutMs: 1000 })).data.ok, true);
 
   // 5. 401 / 403 / 500 with token & path redaction
   mode = 'unauthorized';

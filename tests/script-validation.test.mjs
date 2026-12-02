@@ -27,13 +27,13 @@ async function fixture(t) {
 const validate = (scriptText, extra = {}) => validateScript(validateScriptInputSchema.parse({ scriptText, ...extra }));
 const inspect = (options, extra = {}) => inspectScriptState(inspectScriptStateInputSchema.parse({ projectId: 'project', scenePath: 'start.txt', ...extra }), options);
 
-test('real stdio lists 28 tools and returns paired structured JSON', async (t) => {
+test('real stdio lists 33 tools and returns paired structured JSON', async (t) => {
   const f = await fixture(t);
   await writeFile(path.join(f.scene, 'start.txt'), 'Alice:你好\n');
   const client = new Client({ name: 'script-test', version: '1.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(repo, 'dist', 'index.js')], cwd: repo, env: { ...process.env, WEBGAL_MCP_CONFIG: f.configPath } }));
   try {
-    const listed = await client.listTools(); assert.equal(listed.tools.length, 28);
+    const listed = await client.listTools(); assert.equal(listed.tools.length, 33);
     for (const name of ['validate_script', 'inspect_script_state', 'check_asset_dependencies']) {
       const tool = listed.tools.find((x) => x.name === name);
       assert.ok(tool); assert.equal(tool.outputSchema.type, 'object'); assert.equal(tool.inputSchema.additionalProperties, false);

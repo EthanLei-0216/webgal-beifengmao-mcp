@@ -29,6 +29,11 @@ import { createProject, createProjectInputSchema, createProjectOutputSchema } fr
 import { uploadAsset, uploadAssetInputSchema, uploadAssetOutputSchema } from './tools/asset-writing.js';
 import { syncEditorPreview, syncEditorPreviewInputSchema, syncEditorPreviewOutputSchema } from './tools/preview-sync.js';
 import { verifyScenePlayback, verifyScenePlaybackInputSchema, verifyScenePlaybackOutputSchema } from './tools/playback-verification.js';
+import { getExportCapabilities, getExportCapabilitiesInputSchema, getExportCapabilitiesOutputSchema,
+  queueExport, queueExportInputSchema, queueExportOutputSchema,
+  getExportJob, getExportJobInputSchema, getExportJobOutputSchema,
+  controlExportJob, controlExportJobInputSchema, controlExportJobOutputSchema,
+  verifyExportFile, verifyExportFileInputSchema, verifyExportFileOutputSchema } from './tools/video-export.js';
 
 export function createServer(): McpServer;
 export function createServer(options: DiscoveryOptions): McpServer;
@@ -187,6 +192,22 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('verify_scene_playback', { description: 'Run a saved scene forward in a fresh isolated player. Return bounded multi-offset screenshots (sampleOffsetsMs accepts 1-4 offsets in 0-5000 ms), runtime and WebGL evidence, keyframe interval attribution, and optional manual advance, AUTO cancellation, audio telemetry and bundled ffprobe checks. Audio evidence never represents human listening; saved files are read without editing project or install files or reading unsaved Terre buffers.',
     inputSchema: verifyScenePlaybackInputSchema, outputSchema: verifyScenePlaybackOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } }, async (input) => verifyScenePlayback(input, discoveryOptions));
+
+  server.registerTool('get_export_capabilities', { description: 'Inspect configured export roots, bundled ffprobe availability, local WebVideo+ service options, and optional saved project export readiness.',
+    inputSchema: getExportCapabilitiesInputSchema, outputSchema: getExportCapabilitiesOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => getExportCapabilities(input, discoveryOptions));
+  server.registerTool('queue_export', { description: 'Queue one saved scene export with authorized output, deterministic settings, project binding, and request ID reconciliation. Enqueueing does not verify rendering.',
+    inputSchema: queueExportInputSchema, outputSchema: queueExportOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => queueExport(input, discoveryOptions));
+  server.registerTool('get_export_job', { description: 'Read one export job by job ID or request ID, optionally wait for a stable state, or list filtered job summaries. Completed jobs still require file verification.',
+    inputSchema: getExportJobInputSchema, outputSchema: getExportJobOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => getExportJob(input, discoveryOptions));
+  server.registerTool('control_export_job', { description: 'Cancel an active export, retry a recoverable job, or continue a needs_attention scan only with matching digest and explicit skipped asset acknowledgment.',
+    inputSchema: controlExportJobInputSchema, outputSchema: controlExportJobOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => controlExportJob(input, discoveryOptions));
+  server.registerTool('verify_export_file', { description: 'Verify a nonempty authorized export file offline or against a linked job using bundled ffprobe or SRT parsing, expected media properties, and quality gates.',
+    inputSchema: verifyExportFileInputSchema, outputSchema: verifyExportFileOutputSchema,
+    annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => verifyExportFile(input, discoveryOptions));
 
   return server;
 }

@@ -361,7 +361,8 @@ export function createPathAuthorizer(state: ConfigState) {
     },
     async exportWrite(rootId: string, relativePath: string, options: ResolveOptions = {}) {
       const ops = options.fileOps ?? defaultFileOps;
-      const exportRoot = rootById(requireConfig().exportRoots, rootId);
+      const current = requireConfig();
+      const exportRoot = rootById(current.exportRoots, rootId);
       const realExportRoot = await realDirectory(exportRoot.path, ops);
       const target = await resolveToolInputPath(exportRoot.path, relativePath, {
         ...options,
@@ -371,6 +372,23 @@ export function createPathAuthorizer(state: ConfigState) {
       if (samePath(realExportRoot, target)) {
         throw new PathSecurityError('Cannot write directly to the authorized root directory');
       }
+      await rejectProtectedInstallTarget(current, target, ops);
+      return target;
+    },
+    async exportDir(rootId: string, relativeSubdir = '', options: ResolveOptions = {}) {
+      const current = requireConfig();
+      const ops = options.fileOps ?? defaultFileOps;
+      const root = rootById(current.exportRoots, rootId);
+      const target = relativeSubdir
+        ? await resolveToolInputPath(root.path, relativeSubdir, { ...options, allowMissing: true, rejectSymlinkTarget: true })
+        : await realDirectory(root.path, ops);
+      await rejectProtectedInstallTarget(current, target, ops);
+      try {
+        if (!(await ops.lstat(target)).isDirectory()) throw new PathSecurityError('Export directory is a regular file');
+      } catch (error) {
+        if (error instanceof PathSecurityError) throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new PathSecurityError('Export directory cannot be inspected');
+      }
       return target;
     },
     async exportVerify(rootId: string, relativePath: string, options: ResolveOptions = {}) {
@@ -378,9 +396,51 @@ export function createPathAuthorizer(state: ConfigState) {
         ...options,
         expectedType: 'file',
         allowMissing: false,
+        rejectSymlinkTarget: true,
       });
     },
   };
+}
+
+async function rejectProtectedInstallTarget(config: LocalConfig, target: string, ops: FileOps): Promise<void> {
+  if (!config.installRoot) return;
+  const install = await realDirectory(config.installRoot, ops);
+  if (!within(install, target)) return;
+  const relative = path.relative(install, target).replace(/\\/g, '/');
+  if (isProtectedInstallRelativePath(relative)) throw new PathSecurityError('Installation program files cannot be modified');
+}
+
+export type ProjectedExportPath =
+  | { authorized: true; exportRootId: string; relativePath: string; readablePath: string }
+  | { authorized: false; fileName?: string; reason: 'OUTPUT_OUTSIDE_EXPORT_ROOTS' | 'EXPORT_ROOTS_UNCONFIGURED' | 'INVALID_OUTPUT_PATH' };
+
+/** Project a service-owned host path onto the explicit local export authorization. */
+export async function projectAuthorizedExportPath(
+  state: ConfigState, rawHostPath: unknown, options: ResolveOptions = {},
+): Promise<ProjectedExportPath> {
+  const invalid = (reason: Extract<ProjectedExportPath, { authorized: false }>['reason']): ProjectedExportPath => {
+    const basename = typeof rawHostPath === 'string' ? path.basename(rawHostPath) : '';
+    const fileName = isSafeVisibleName(basename) && basename.length <= 128 && !/[a-fA-F0-9]{16,}/.test(basename)
+      ? basename : undefined;
+    return { authorized: false, ...(fileName ? { fileName } : {}), reason };
+  };
+  if (state.status !== 'configured' || !state.config.exportRoots.length) return invalid('EXPORT_ROOTS_UNCONFIGURED');
+  if (typeof rawHostPath !== 'string' || !rawHostPath || !path.isAbsolute(rawHostPath) || /[\x00-\x1f]/.test(rawHostPath)) {
+    return invalid('INVALID_OUTPUT_PATH');
+  }
+  const candidate = path.normalize(rawHostPath);
+  for (const root of state.config.exportRoots) {
+    if (!within(root.path, candidate)) continue;
+    const relative = path.relative(root.path, candidate).replace(/\\/g, '/');
+    try {
+      const resolved = await resolveToolInputPath(root.path, relative || '.', {
+        ...options, allowMissing: true, rejectSymlinkTarget: true,
+      });
+      await rejectProtectedInstallTarget(state.config, resolved, options.fileOps ?? defaultFileOps);
+      return { authorized: true, exportRootId: root.id, relativePath: relative, readablePath: path.normalize(resolved) };
+    } catch { return invalid('INVALID_OUTPUT_PATH'); }
+  }
+  return invalid('OUTPUT_OUTSIDE_EXPORT_ROOTS');
 }
 
 export * from './local-http.js';

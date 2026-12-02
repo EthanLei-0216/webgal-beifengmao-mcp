@@ -44,14 +44,14 @@ async function backupFiles(dir) {
   try { return await readdir(dir); } catch { return []; }
 }
 
-test('real stdio exposes 28 tools and six exact contracts with paired structured JSON', async (t) => {
+test('real stdio exposes 33 tools and six exact contracts with paired structured JSON', async (t) => {
   const f = await fixture(t);
   const client = new Client({ name: 'write-contract', version: '1.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(repo, 'dist', 'index.js')],
     cwd: repo, env: { ...process.env, WEBGAL_MCP_CONFIG: f.configPath } }));
   try {
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 28);
+    assert.equal(tools.length, 33);
     const annotations = {
       commit_scene_patch: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       create_scene: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -250,6 +250,40 @@ test('a loopback health timeout fails closed without changing the target', async
     assert.deepEqual(await readFile(f.sceneFile), before);
     assert.equal(JSON.stringify(result).includes(token), false);
   } finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('active export jobs block scene writes with no disk changes; missing summary preserves editor-active behavior', async (t) => {
+  const f = await fixture(t), before = await readFile(f.sceneFile);
+  const serviceId = 'c'.repeat(32), token = 'd'.repeat(48);
+  let summaryAvailable = true;
+  const server = createHttpServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/health') return res.end(JSON.stringify({ ok: true, app: 'webgal-video-exporter',
+      pid: process.pid, serviceId, version: 'test' }));
+    if (req.url === '/api/jobs/summary' && summaryAvailable) return res.end(JSON.stringify([
+      { id: '12345678-1234-1234-1234-123456789abc', state: 'running', analysisOnly: false },
+      { id: '12345678-1234-1234-1234-123456789abd', state: 'queued', analysisOnly: true },
+    ]));
+    res.writeHead(404).end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const discovery = path.join(f.install, 'public', 'assets', 'video-export-service.json');
+  await mkdir(path.dirname(discovery), { recursive: true });
+  await writeFile(discovery, JSON.stringify({ baseUrl: `http://127.0.0.1:${server.address().port}`,
+    token, pid: process.pid, serviceId, version: 'test' }));
+  const blocked = value(await f.commit({ expectedSha256: sha(before), fullText: 'Alice:changed;', baselineTruncated: false }));
+  assert.equal(blocked.errorCode, 'EXPORT_JOB_ACTIVE');
+  assert.equal(blocked.retryable, true);
+  assert.equal(blocked.details.activeJobCount, 2);
+  assert.equal(blocked.details.activeExportJobCount, 1);
+  assert.equal(blocked.details.activeJobIds.length, 2);
+  assert.deepEqual(await readFile(f.sceneFile), before);
+  summaryAvailable = false;
+  const fallback = value(await f.commit({ expectedSha256: sha(before), fullText: 'Alice:changed;', baselineTruncated: false }));
+  assert.equal(fallback.errorCode, 'EDITOR_SERVICE_ACTIVE');
+  assert.deepEqual(await readFile(f.sceneFile), before);
+  assert.doesNotMatch(JSON.stringify({ blocked, fallback }), /webgal-write-|Bearer|video-export-service\.json/);
 });
 
 test('existing intermediate junctions reject writes', async (t) => {

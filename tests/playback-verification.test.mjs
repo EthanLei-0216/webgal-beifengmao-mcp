@@ -220,7 +220,7 @@ async function stdioCall(f, mode, arguments_) {
   try {
     await client.connect(transport);
     const listed = (await client.listTools()).tools;
-    assert.equal(listed.length, 28);
+    assert.equal(listed.length, 33);
     const tool = listed.find((item) => item.name === 'verify_scene_playback');
     assert.ok(tool.outputSchema);
     assert.equal(tool.inputSchema.additionalProperties, false);

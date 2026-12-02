@@ -41,7 +41,7 @@ export function applyLineEnding(lfText: string, originalEnding: 'crlf' | 'lf' | 
 }
 
 type OfflineOk = { ok: true; serviceCheck: ServiceCheckStatus; warnings: string[] };
-type OfflineError = { ok: false; errorCode: 'EDITOR_SERVICE_ACTIVE' | 'EDITOR_SERVICE_STATUS_UNCERTAIN'; retryable: boolean; details: Record<string, unknown> };
+type OfflineError = { ok: false; errorCode: 'EDITOR_SERVICE_ACTIVE' | 'EDITOR_SERVICE_STATUS_UNCERTAIN' | 'EXPORT_JOB_ACTIVE'; retryable: boolean; details: Record<string, unknown> };
 export async function assertOfflineForWrite(state: ConfigState, options: DiscoveryOptions = {}, fsOps: Pick<WriteFsOps, 'isPidAlive'> = defaultFsOps): Promise<OfflineOk | OfflineError> {
   if (state.status !== 'configured' || !state.config.installRoot) return { ok: true, serviceCheck: 'unverified_install_root_unconfigured', warnings: ['installRoot is not configured; local WebVideo+ / Terre service state was not verified'] };
   let pid: number;
@@ -52,7 +52,22 @@ export async function assertOfflineForWrite(state: ConfigState, options: Discove
       details: { appliedState: 'not_applied', reasonCode: error instanceof LocalHttpError ? error.code : 'DISCOVERY_INVALID' } };
   }
   try {
-    const health = await createWebVideoHttpClient(state, { timeoutMs: 1500, ...options.localHttp }).checkHealth();
+    const client = createWebVideoHttpClient(state, { ...options.localHttp, timeoutMs: 1500 });
+    const health = await client.checkHealth();
+    try {
+      const { data } = await client.requestJson('GET', '/api/jobs/summary', undefined, { timeoutMs: 1500 });
+      if (Array.isArray(data)) {
+        const active = data.filter((item): item is Record<string, unknown> => item && typeof item === 'object'
+          && (item.state === 'queued' || item.state === 'running'));
+        if (active.length) {
+          const uuid = /^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$/;
+          return { ok: false, errorCode: 'EXPORT_JOB_ACTIVE', retryable: true,
+            details: { appliedState: 'not_applied', serviceVersion: health.version, activeJobCount: active.length,
+              activeExportJobCount: active.filter((item) => item.analysisOnly !== true).length,
+              activeJobIds: active.map((item) => item.id).filter((id): id is string => typeof id === 'string' && uuid.test(id)).slice(0, 5) } };
+        }
+      }
+    } catch { /* Summary is best effort; preserve the established editor-active result. */ }
     return { ok: false, errorCode: 'EDITOR_SERVICE_ACTIVE', retryable: true,
       details: { appliedState: 'not_applied', serviceVersion: health.version } };
   } catch (error) {
@@ -69,7 +84,9 @@ export async function assertOfflineForWrite(state: ConfigState, options: Discove
 }
 export function offlineError(result: OfflineError) {
   return businessError(result.errorCode, result.errorCode === 'EDITOR_SERVICE_ACTIVE'
-    ? 'Save and close the editor before an offline write' : 'Cannot verify that the local editor service is offline', result.retryable, result.details);
+    ? 'Save and close the editor before an offline write' : result.errorCode === 'EXPORT_JOB_ACTIVE'
+      ? 'Writing to a project is forbidden while export jobs are active. Do not forcibly close the service; wait for export to finish or cancel it with control_export_job before closing the editor for an offline write'
+      : 'Cannot verify that the local editor service is offline', result.retryable, result.details);
 }
 
 export class AtomicWriteError extends Error {
