@@ -6,7 +6,7 @@
 
 | 项目 | 本机证据 | 对 MCP 的含义 |
 |---|---|---|
-| 整合版 | `R2程序版本.json`：北风猫二改正式版 1.1，release `20261127` | 以下接口以此包为准。 |
+| 整合版 | `R2程序版本.json`：北风猫二改正式版 1.1，release `20261127`（对应作者 11-20 B 站发布版 [BV1ayypz2E25](https://www.bilibili.com/video/BV1ayypz2E25/)，11-27 为本机下载/打包日期；作者 11-28 发布的新版本 [BV1Ay1TzxEji](https://www.bilibili.com/video/BV1Ay1TzxEji/) 尚未测试） | 以下接口与实测结论均以此已测版本为准。 |
 | 引擎 | `data/derivative-engines/MyGO_v3.2.1/webgal-engine.json`：WebGAL MyGO 3.2.1，WebGAL 4.6.4 | 创作与导出应识别项目实际引擎。 |
 | 编辑器 | `public/index.html` 加载 WebGAL Terre 与二改 JS 包 | GUI 功能与原版 Terre 有交集，也有本地改动。 |
 | 视频组件 | `webvideo-plus.json`、`video-export/product.json`：WebVideo+ 1.1.19，kernel 0.6.71 | 视频任务、批处理和素材共享由附加组件提供。 |
@@ -225,7 +225,7 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 
 - 在随包 MyGO 3.2.1 与官方 WebGAL 4.6.4 的命令实现中，`setFilter` 可作为命令解析，但处理器为空操作；不能将语法通过视为滤镜生效。
 - `setCamera`、`setLighting`、`setHandheld`、`setWind`、`setTimelineMode` 属于 MyGO 3.2.1 北风猫二改运行时扩展，随包官方 WebGAL 4.6.4 不具备这些处理器。旧索引中的 `changeFigureDiff` 不在本版运行时命令表中，带冒号使用时会按原生回退规则解析为对白。上表保留其调查索引，仅供定位旧语句与兼容性警告。
-- `SceneParser` 先处理二改 `setCamera`/`setHandheld`/`setWind`/`setLighting` 多行 JSON 正文，再处理以 ASCII 空格起始的 `|`/`-` 续行和行尾反斜杠续行；JSON 配平须处理字符串转义，句段保留原始物理行跨度。一般语句按未转义分号区分行内注释，未知命令前缀回退为 `say`。阶段 4.1 的纯内存解析按此已定位行为实现，播放器画面和音频结果仍待 L3/L4 验证。
+- `SceneParser` 先处理二改 `setCamera`/`setHandheld`/`setWind`/`setLighting` 多行 JSON 正文，再处理以 ASCII 空格起始的 `|`/`-` 续行和行尾反斜杠续行；JSON 配平须处理字符串转义，句段保留原始物理行跨度。一般语句按未转义分号区分行内注释，未知命令前缀回退为 `say`。阶段 4.1 的纯内存解析按此已定位行为实现，其本身不验证播放器画面与音频（实机播放取证已于阶段 6 由 `verify_scene_playback` / `sync_editor_preview` 承接）。
 
 ### 阶段 3 本机 HTTP 服务与 `gamesRoot` 绑定实测补充（2026-11-30）
 
@@ -295,7 +295,7 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 | 视频导出 | `get_export_capabilities`、`queue_export`、`get_export_job`、`control_export_job`、`verify_export_file` | 任务 ID、状态、`subtitleWarning` / `scanWarningCount` / 实际引擎信息、交付输出位置及媒体信息。 |
 | 回退 | `list_backups`、`preview_restore_diff`、`restore_backup` | 目标版本、场景与差异；恢复前校验当前 `sha256` 并保存当前版本。 |
 
-这些是 **MCP 设计候选名称**，不是已经存在的本机路由。WebVideo+ 的 `WebVideoProject.commit` 展示了整合版内部的写入事务顺序：解析计划、冲刷编辑缓冲区、比对磁盘内容、备份、提交、再读回；运行中的 `video-project.json` 与任务状态文件也不应绕过状态直接改写。MCP 层的工具描述、读写分离、参数校验与受控写入规范已统一沉淀至 [开发规范](../../development/开发规范.md)。
+这些是**前期 MCP 设计候选名称**，不是已经存在的本机路由；实际已落地并对外暴露的 **33 个工具**（例如将候选 `read_effect_catalog` 合并落地为 `read_local_presets`，将 `preview_at_statement` 拆分为 `sync_editor_preview` 与 `verify_scene_playback`，并补充 `list_shared_libraries`、`resolve_shared_asset`；`run_timing_analysis` 暂未暴露）以 [实现与验证记录](../../development/实现与验证记录.md#一mcp-工具与能力实现状态总表) 为准。WebVideo+ 的 `WebVideoProject.commit` 展示了整合版内部的写入事务顺序：解析计划、冲刷编辑缓冲区、比对磁盘内容、备份、提交、再读回；运行中的 `video-project.json` 与任务状态文件也不应绕过状态直接改写。MCP 层的工具描述、读写分离、参数校验与受控写入规范已统一沉淀至 [开发规范](../../development/开发规范.md)。
 
 ### 5.2 保持为 Agent 工作流的判断
 
@@ -334,7 +334,7 @@ GUI 是最终回退层，也是**视觉、声音、手动/AUTO 控制验收的�
 | 编辑器语句菜单 | `WebGAL-Integrated/video-export/product-ui/game-tools.js` | 可插入的命令类别及游戏工具。 |
 | Video+ 工具栏 | `WebGAL-Integrated/video-export/product-ui/toolbar.js` | 批量、导入、检查与导出按钮。 |
 | Terre 打包前端 | `WebGAL-Integrated/public/index.html`、`public/assets/webvideo-plus-a5e50669034d.js`（原 `index-f95daee0.js`） | 当前活动编辑器 bundle 与内部 `/api/manageGame`、`/api/assets`、`/api/manageTemplate` 路由字面量。 |
-| WebVideo+ 服务源码 | `WebGAL-Integrated/video-export/source/app/QueueService.cs`、`SharedAssetsApi.cs`、`ProjectResources.cs`（不含 `ProjectTransactions`/`AutomaticBackups` 实现） | 本机服务、认证、导出任务、共享素材和项目创建（后端提交/恢复原子性待实测）。 |
+| WebVideo+ 服务源码 | `WebGAL-Integrated/video-export/source/app/QueueService.cs`、`SharedAssetsApi.cs`、`ProjectResources.cs`（不含 `ProjectTransactions`/`AutomaticBackups` 实现） | 本机服务、认证、导出任务、共享素材和项目创建（后端提交/恢复行为已于阶段 3 隔离黑盒实测，见上文第 4 节与 `实现与验证记录.md`）。 |
 | WebVideo+ 前端桥 | `WebGAL-Integrated/video-export/features/core/project-bridge.js`、`project-core.js` | 场景提交、缓冲区/磁盘一致性、备份和制作元数据。 |
 | 指定手册 | `适用于二改版的工业化脚本助手AI提示词/WebGAL同人文二创制作手册-Agent专用版（人工勿用！）.md` | Agent 创作目标、脚本约定、案例、验收与交付。 |
 | 官方基础规范 | [WebGAL 脚本命令](https://docs.openwebgal.com/script-reference/commands/)、[资源目录](https://docs.openwebgal.com/resources)、[游戏配置](https://docs.openwebgal.com/config.html) | 公开脚本/工程格式的解释；新版本文档不替代本机实测。 |
