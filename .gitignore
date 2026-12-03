@@ -5,7 +5,6 @@ coverage/
 .env.*
 !.env.example
 config/*
-!config/.gitkeep
 !config/*.example.json
 !config/*.example.toml
 .codex/
