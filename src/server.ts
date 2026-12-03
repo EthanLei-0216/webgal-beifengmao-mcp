@@ -1,4 +1,5 @@
 import { McpServer, type McpRequestContext } from '@modelcontextprotocol/server';
+import { readFileSync } from 'node:fs';
 import * as z from 'zod/v4';
 import {
   getProjectVersion, getProjectVersionInputSchema, getProjectVersionOutputSchema,
@@ -40,7 +41,8 @@ export function createServer(options: DiscoveryOptions): McpServer;
 export function createServer(context: McpRequestContext): McpServer;
 export function createServer(options: DiscoveryOptions | McpRequestContext = {}): McpServer {
   const discoveryOptions: DiscoveryOptions = 'era' in options ? {} : options;
-  const server = new McpServer({ name: 'webgal-beifengmao-mcp', version: '0.1.0' });
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  const server = new McpServer({ name: 'webgal-beifengmao-mcp', version });
 
   server.registerTool(
     'ping',
@@ -160,13 +162,13 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
     inputSchema: readCachedTimingInputSchema, outputSchema: readCachedTimingOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => readCachedTiming(input, discoveryOptions));
 
-  server.registerTool('commit_scene_patch', { description: 'Commit planned edits or a complete replacement (fullText requires baselineTruncated: false) to one saved scene after offline, SHA-256, and static validation checks; create a backup and verify disk bytes. Does not read unsaved editor buffers.',
+  server.registerTool('commit_scene_patch', { description: 'Requires projectRoots and installRoot. Commit planned edits or a complete replacement (fullText requires baselineTruncated: false) to one saved scene after offline, SHA-256, and static validation checks; create a backup and verify disk bytes. Does not read unsaved editor buffers.',
     inputSchema: commitScenePatchInputSchema, outputSchema: commitScenePatchOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => commitScenePatch(input, discoveryOptions));
-  server.registerTool('create_scene', { description: 'Create one new saved scene exclusively after offline and static validation checks; verify disk bytes. Does not overwrite existing files or create a backup.',
+  server.registerTool('create_scene', { description: 'Requires projectRoots and installRoot. Create one new saved scene exclusively after offline and static validation checks; verify disk bytes. Does not overwrite existing files or create a backup.',
     inputSchema: createSceneInputSchema, outputSchema: createSceneOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => createScene(input, discoveryOptions));
-  server.registerTool('update_config', { description: 'Update selected saved config keys after offline and SHA-256 checks; preserve formatting, create a backup, and verify disk bytes. Does not change unsaved editor settings.',
+  server.registerTool('update_config', { description: 'Requires projectRoots and installRoot. Update selected saved config keys after offline and SHA-256 checks; preserve formatting, create a backup, and verify disk bytes. Does not change unsaved editor settings.',
     inputSchema: updateConfigInputSchema, outputSchema: updateConfigOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => updateConfig(input, discoveryOptions));
   server.registerTool('list_backups', { description: 'List paged WebVideo+ single-file backup metadata, including native and MCP backups. Invalid or cross-project entries are counted in invalidCount and omitted unless includeInvalid is true. Does not include backup text or modify files.',
@@ -175,14 +177,14 @@ export function createServer(options: DiscoveryOptions | McpRequestContext = {})
   server.registerTool('preview_restore_diff', { description: 'Preview a saved backup against the current disk file with paged line differences and static diagnostics. Does not restore or modify files.',
     inputSchema: previewRestoreDiffInputSchema, outputSchema: previewRestoreDiffOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true } }, async (input) => previewRestoreDiff(input, discoveryOptions));
-  server.registerTool('restore_backup', { description: 'Restore one scene or config backup after offline and current SHA-256 checks; snapshot the current file before replacement. Does not restore multi-file backup kinds.',
+  server.registerTool('restore_backup', { description: 'Requires projectRoots and installRoot. Restore one scene or config backup after offline and current SHA-256 checks; snapshot the current file before replacement. Does not restore multi-file backup kinds.',
     inputSchema: restoreBackupInputSchema, outputSchema: restoreBackupOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } }, async (input) => restoreBackup(input, discoveryOptions));
 
-  server.registerTool('create_project', { description: 'Create a new WebGAL project offline inside an authorized collection project root from installed official or derivative templates, with staging, cleanup on failure, and post-write verification. skipAssets: true skips large default media while still copying the engine runtime shell (~60-230 MB) and clearing Title_img (leaving GUI card cover blank until set). Does not overwrite existing projects, contact running services, or modify installRoot.',
+  server.registerTool('create_project', { description: 'Requires projectRoots and installRoot. Create a new WebGAL project offline inside an authorized collection project root from installed official or derivative templates, with staging, cleanup on failure, and post-write verification. skipAssets: true skips large default media while still copying the engine runtime shell (~60-230 MB) and clearing Title_img (leaving GUI card cover blank until set). Does not overwrite existing projects, contact running services, or modify installRoot.',
     inputSchema: createProjectInputSchema, outputSchema: createProjectOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => createProject(input, discoveryOptions));
-  server.registerTool('upload_asset', { description: 'Write one new asset file offline into game/<category>/ of an authorized WebGAL project from an authorized shared/project file or bounded inline content, with readback SHA-256 verification. Does not overwrite existing assets, edit scenes/config/animationTable.json, or verify media playback or multi-file model completeness.',
+  server.registerTool('upload_asset', { description: 'Requires projectRoots and installRoot. Write one new asset file offline into game/<category>/ of an authorized WebGAL project from an authorized shared/project file or bounded inline content, with readback SHA-256 verification. Does not overwrite existing assets, edit scenes/config/animationTable.json, or verify media playback or multi-file model completeness.',
     inputSchema: uploadAssetInputSchema, outputSchema: uploadAssetOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } }, async (input) => uploadAsset(input, discoveryOptions));
 

@@ -138,6 +138,17 @@ test('preview handles scene, config, BOM-only and deleted targets; unsupported k
 test('restore checks current SHA, saves safety snapshot, restores BOM and CRLF, supports no-op and missing targets', async (t) => {
   const f = await fixture(t), before = await fs.readFile(f.sceneFile);
   const changed = value(await f.commit({ expectedSha256: sha(before), fullText: 'Alice:changed;\n', baselineTruncated: false }));
+  const noInstall = { configState: { status: 'configured', config: { ...f.options.configState.config, installRoot: undefined } } };
+  const blocked = value(await restoreBackup(restoreBackupInputSchema.parse({ projectId: 'story', backupId: changed.backupId,
+    expectedCurrentSha256: changed.sha256 }), noInstall));
+  assert.equal(blocked.errorCode, 'INSTALL_ROOT_UNCONFIGURED');
+  assert.equal(blocked.details.appliedState, 'not_applied');
+  assert.equal(blocked.retryable, false);
+  assert.equal(sha(await fs.readFile(f.sceneFile)), changed.sha256);
+  assert.equal(value(await listBackups(listBackupsInputSchema.parse({ projectId: 'story' }), noInstall)).total, 1);
+  assert.equal(value(await previewRestoreDiff(previewRestoreDiffInputSchema.parse({ projectId: 'story',
+    backupId: changed.backupId }), noInstall)).changed, true);
+  assert.equal(value(await f.list()).total, 1);
   assert.equal(value(await f.restore({ backupId: changed.backupId })).errorCode, 'INVALID_ARGUMENTS');
   assert.equal(value(await f.restore({ backupId: changed.backupId, expectedCurrentSha256: '0'.repeat(64) })).errorCode, 'SHA256_MISMATCH');
   assert.equal(value(await f.restore({ backupId: changed.backupId, expectTargetMissing: true })).errorCode, 'TARGET_ALREADY_EXISTS');

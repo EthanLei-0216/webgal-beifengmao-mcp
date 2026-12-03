@@ -164,8 +164,12 @@ test('root, name, existence, source, and pre-scan limits reject without staging 
   assert.equal(ambiguous.errorCode, 'AMBIGUOUS_PROJECT_ROOT');
   assert.deepEqual(ambiguous.details.availableCollectionRootIds, ['stories', 'other']);
   assert.ok(!JSON.stringify(ambiguous).includes(f.base));
-  assert.equal(value(await f.create({}, { configState: { status: 'configured', config: { ...single,
-    projectRoots: f.options.configState.config.projectRoots, installRoot: undefined } } })).errorCode, 'INSTALL_ROOT_UNCONFIGURED');
+  const noInstall = value(await f.create({}, { configState: { status: 'configured', config: { ...single,
+    projectRoots: f.options.configState.config.projectRoots, installRoot: undefined } } }));
+  assert.equal(noInstall.errorCode, 'INSTALL_ROOT_UNCONFIGURED');
+  assert.equal(noInstall.details.appliedState, 'not_applied');
+  assert.equal(noInstall.retryable, false);
+  await assert.rejects(fs.lstat(path.join(f.collection, 'Story')), { code: 'ENOENT' });
   const nestedRoot = path.join(f.install, 'data', 'games'); await fs.mkdir(nestedRoot, { recursive: true });
   const nestedGamesConfig = { ...f.options.configState.config, projectRoots: [{ id: 'games', kind: 'collection', path: nestedRoot }] };
   const nestedCreated = value(await f.create({ gameDir: 'NestedStory' }, { configState: { status: 'configured', config: nestedGamesConfig } }));

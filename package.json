@@ -1,6 +1,12 @@
 {
   "name": "webgal-beifengmao-mcp",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "Third-party Windows stdio MCP adapter for WebGAL 北风猫整合版",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/EthanLei-0216/webgal-beifengmao-mcp.git" },
+  "bugs": { "url": "https://github.com/EthanLei-0216/webgal-beifengmao-mcp/issues" },
+  "homepage": "https://github.com/EthanLei-0216/webgal-beifengmao-mcp#readme",
+  "keywords": ["webgal", "mcp", "stdio", "windows", "beifengmao"],
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,6 +31,6 @@
     "typescript": "^5.0.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }

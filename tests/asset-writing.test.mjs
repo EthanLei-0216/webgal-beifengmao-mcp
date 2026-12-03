@@ -133,7 +133,10 @@ test('shared and project authorization, target junction, and offline guard rejec
   } catch (error) { if (error.code !== 'EPERM') throw error; t.diagnostic('Junction creation needs Windows privilege in this environment'); }
   const noInstall = { configState: { status: 'configured', config: { ...f.options.configState.config, installRoot: undefined } } };
   const unverified = value(await f.upload({ assetPath: 'unverified.png' }, noInstall));
-  assert.equal(unverified.appliedState, 'applied'); assert.equal(unverified.serviceCheck, 'unverified_install_root_unconfigured');
+  assert.equal(unverified.errorCode, 'INSTALL_ROOT_UNCONFIGURED');
+  assert.equal(unverified.details.appliedState, 'not_applied');
+  assert.equal(unverified.retryable, false);
+  await assert.rejects(fs.lstat(path.join(f.first, 'game', 'background', 'unverified.png')), { code: 'ENOENT' });
   const nested = path.join(f.install, 'data', 'games', 'inside');
   await put(path.join(nested, 'game', 'config.txt'), 'Game_name:Inside;\n');
   const insideConfig = { ...f.options.configState.config, projectRoots: [{ id: 'inside', kind: 'project', path: nested }] };

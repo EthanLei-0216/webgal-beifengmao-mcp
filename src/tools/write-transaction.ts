@@ -8,7 +8,7 @@ import type { DiscoveryOptions } from './project-discovery.js';
 import { businessError } from './results.js';
 
 export const appliedStateSchema = z.enum(['not_applied', 'applied', 'partially_applied', 'unknown_needs_recheck']);
-export const serviceCheckSchema = z.enum(['offline_no_discovery', 'offline_stale_discovery', 'unverified_install_root_unconfigured']);
+export const serviceCheckSchema = z.enum(['offline_no_discovery', 'offline_stale_discovery']);
 export type AppliedState = z.output<typeof appliedStateSchema>;
 export type ServiceCheckStatus = z.output<typeof serviceCheckSchema>;
 export type WriteFsOps = Pick<typeof fs, 'open' | 'readFile' | 'lstat' | 'mkdir' | 'rmdir' | 'rm' | 'rename'> & { isPidAlive(pid: number): boolean };
@@ -41,9 +41,10 @@ export function applyLineEnding(lfText: string, originalEnding: 'crlf' | 'lf' | 
 }
 
 type OfflineOk = { ok: true; serviceCheck: ServiceCheckStatus; warnings: string[] };
-type OfflineError = { ok: false; errorCode: 'EDITOR_SERVICE_ACTIVE' | 'EDITOR_SERVICE_STATUS_UNCERTAIN' | 'EXPORT_JOB_ACTIVE'; retryable: boolean; details: Record<string, unknown> };
+type OfflineError = { ok: false; errorCode: 'INSTALL_ROOT_UNCONFIGURED' | 'EDITOR_SERVICE_ACTIVE' | 'EDITOR_SERVICE_STATUS_UNCERTAIN' | 'EXPORT_JOB_ACTIVE'; retryable: boolean; details: Record<string, unknown> };
 export async function assertOfflineForWrite(state: ConfigState, options: DiscoveryOptions = {}, fsOps: Pick<WriteFsOps, 'isPidAlive'> = defaultFsOps): Promise<OfflineOk | OfflineError> {
-  if (state.status !== 'configured' || !state.config.installRoot) return { ok: true, serviceCheck: 'unverified_install_root_unconfigured', warnings: ['installRoot is not configured; local WebVideo+ / Terre service state was not verified'] };
+  if (state.status !== 'configured' || !state.config.installRoot) return { ok: false, errorCode: 'INSTALL_ROOT_UNCONFIGURED', retryable: false,
+    details: { appliedState: 'not_applied' } };
   let pid: number;
   try { pid = (await readWebVideoDiscovery(state, { fileOps: options.localHttp?.fileOps })).pid; }
   catch (error) {
@@ -83,7 +84,9 @@ export async function assertOfflineForWrite(state: ConfigState, options: Discove
   }
 }
 export function offlineError(result: OfflineError) {
-  return businessError(result.errorCode, result.errorCode === 'EDITOR_SERVICE_ACTIVE'
+  return businessError(result.errorCode, result.errorCode === 'INSTALL_ROOT_UNCONFIGURED'
+    ? '只读工具仅需配置 projectRoots；所有离线写入/创建/恢复工具必须配置 installRoot，以核验本地编辑器与导出服务处于离线状态并保护安装目录'
+    : result.errorCode === 'EDITOR_SERVICE_ACTIVE'
     ? 'Save and close the editor before an offline write' : result.errorCode === 'EXPORT_JOB_ACTIVE'
       ? 'Writing to a project is forbidden while export jobs are active. Do not forcibly close the service; wait for export to finish or cancel it with control_export_job before closing the editor for an offline write'
       : 'Cannot verify that the local editor service is offline', result.retryable, result.details);

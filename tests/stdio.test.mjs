@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +81,8 @@ test('closing stdin lets the server exit and stdout stays protocol-only', { time
     const response = JSON.parse(stdout.trim().split(/\r?\n/)[0]);
     assert.equal(response.id, 1);
     assert.equal(response.result.serverInfo.name, 'webgal-beifengmao-mcp');
+    const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+    assert.equal(response.result.serverInfo.version, manifest.version);
 
     child.stdin.end();
     let timeout;
@@ -94,6 +97,34 @@ test('closing stdin lets the server exit and stdout stays protocol-only', { time
     for (const line of stdout.trim().split(/\r?\n/)) {
       assert.equal(JSON.parse(line).jsonrpc, '2.0');
     }
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+});
+
+test('tsx development entry reports the package version without stdout noise', { timeout: 15_000 }, async () => {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+    cwd: root,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stdout = '', stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+  try {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dev-entry-test', version: '1.0.0' },
+    } }) + '\n');
+    const deadline = Date.now() + 5_000;
+    while (!stdout.includes('\n') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(stdout.includes('\n'), `no initialize response; stderr: ${stderr}`);
+    const response = JSON.parse(stdout.trim().split(/\r?\n/)[0]);
+    const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+    assert.equal(response.result.serverInfo.version, manifest.version);
+    assert.equal(response.result.serverInfo.name, 'webgal-beifengmao-mcp');
+    child.stdin.end();
+    const [code] = await once(child, 'close');
+    assert.equal(code, 0);
+    for (const line of stdout.trim().split(/\r?\n/)) assert.equal(JSON.parse(line).jsonrpc, '2.0');
   } finally {
     if (child.exitCode === null) child.kill();
   }

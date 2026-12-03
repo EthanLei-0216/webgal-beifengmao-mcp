@@ -12,8 +12,8 @@ import { commitScenePatch, commitScenePatchInputSchema, createScene, createScene
   updateConfig, updateConfigInputSchema } from '../dist/tools/scene-writing.js';
 import { listBackups, listBackupsInputSchema, previewRestoreDiff, previewRestoreDiffInputSchema,
   restoreBackup, restoreBackupInputSchema } from '../dist/tools/backups.js';
-import { readConfig } from '../dist/tools/config-assets.js';
-import { readScene } from '../dist/tools/scene-reading.js';
+import { readConfig, readConfigInputSchema } from '../dist/tools/config-assets.js';
+import { readScene, readSceneInputSchema } from '../dist/tools/scene-reading.js';
 import { planScenePatch, planScenePatchInputSchema } from '../dist/tools/scene-planning.js';
 import { parseConfigText } from '../dist/webgal/config-editor.js';
 
@@ -72,7 +72,7 @@ test('real stdio exposes 33 tools and six exact contracts with paired structured
         assert.deepEqual(tool.outputSchema.properties.appliedState.enum,
           ['not_applied', 'applied', 'partially_applied', 'unknown_needs_recheck']);
         assert.deepEqual(tool.outputSchema.properties.serviceCheck.enum,
-          ['offline_no_discovery', 'offline_stale_discovery', 'unverified_install_root_unconfigured']);
+          ['offline_no_discovery', 'offline_stale_discovery']);
       }
     }
     const raw = await readFile(f.sceneFile);
@@ -193,12 +193,33 @@ test('config updates preserve comments and styles, remove duplicate keys, and cr
   assert.equal((await backupFiles(path.join(backupDir(f), 'config'))).length, 2);
 });
 
-test('offline checks distinguish no installRoot, stale discovery, active service and mismatch', async (t) => {
+test('offline checks reject missing installRoot and distinguish stale discovery, active service and mismatch', async (t) => {
   const f = await fixture(t);
   const noInstall = { configState: { status: 'configured', config: { ...f.options.configState.config, installRoot: undefined } } };
   let raw = await readFile(f.sceneFile);
-  const allowed = value(await createScene(createSceneInputSchema.parse({ projectId: 'story', scenePath: 'unverified.txt', content: 'Alice:ok;' }), noInstall));
-  assert.equal(allowed.serviceCheck, 'unverified_install_root_unconfigured'); assert.ok(allowed.warnings.length);
+  const blocked = value(await createScene(createSceneInputSchema.parse({ projectId: 'story', scenePath: 'unverified.txt', content: 'Alice:ok;' }), noInstall));
+  assert.equal(blocked.errorCode, 'INSTALL_ROOT_UNCONFIGURED');
+  assert.equal(blocked.retryable, false);
+  assert.equal(blocked.details.appliedState, 'not_applied');
+  const noInstallCommit = value(await commitScenePatch(commitScenePatchInputSchema.parse({ projectId: 'story', scenePath: 'start.txt',
+    expectedSha256: sha(raw), fullText: 'Alice:changed;', baselineTruncated: false }), noInstall));
+  const configBeforeNoInstall = await readFile(f.configFile);
+  const noInstallUpdate = value(await updateConfig(updateConfigInputSchema.parse({ projectId: 'story',
+    expectedSha256: sha(configBeforeNoInstall), updates: { Game_name: 'Changed' } }), noInstall));
+  for (const result of [noInstallCommit, noInstallUpdate]) {
+    assert.equal(result.errorCode, 'INSTALL_ROOT_UNCONFIGURED');
+    assert.equal(result.retryable, false);
+    assert.equal(result.details.appliedState, 'not_applied');
+  }
+  assert.deepEqual(await readFile(f.sceneFile), raw);
+  assert.deepEqual(await readFile(f.configFile), configBeforeNoInstall);
+  assert.deepEqual(await backupFiles(backupDir(f)), []);
+  await assert.rejects(readFile(path.join(f.sceneDir, 'unverified.txt')), { code: 'ENOENT' });
+  for (const read of [
+    await readScene(readSceneInputSchema.parse({ projectId: 'story', scenePath: 'start.txt' }), noInstall),
+    await readConfig(readConfigInputSchema.parse({ projectId: 'story' }), noInstall),
+    await listBackups(listBackupsInputSchema.parse({ projectId: 'story' }), noInstall),
+  ]) assert.equal(read.isError, undefined);
   const publicAssets = path.join(f.install, 'public', 'assets'); await mkdir(publicAssets, { recursive: true });
   const discoveryFile = path.join(publicAssets, 'video-export-service.json');
   const serviceId = 'a'.repeat(32), token = 'b'.repeat(48);
@@ -313,7 +334,8 @@ test('collection projectRoots work end-to-end across write, create, config, and 
   await writeFile(sceneFile, '\uFEFFAlice:collection;\r\n');
   await writeFile(configFile, 'Game_name: Collection;\n');
   const options = { configState: { status: 'configured', config: { projectRoots: [{ id: 'games', kind: 'collection', path: gamesDir }],
-    sharedAssetRoots: [], exportRoots: [] } } };
+    installRoot: path.join(base, 'install'), sharedAssetRoots: [], exportRoots: [] } } };
+  await mkdir(options.configState.config.installRoot);
   const projectId = 'games/story';
   const sceneBefore = await readFile(sceneFile), configBefore = await readFile(configFile);
   const patched = value(await commitScenePatch(commitScenePatchInputSchema.parse({
@@ -321,7 +343,7 @@ test('collection projectRoots work end-to-end across write, create, config, and 
     edits: [{ op: 'replace_content', target: target('1:1'), content: 'edited' }],
   }), options));
   assert.equal(patched.appliedState, 'applied');
-  assert.equal(patched.serviceCheck, 'unverified_install_root_unconfigured');
+  assert.equal(patched.serviceCheck, 'offline_no_discovery');
   const created = value(await createScene(createSceneInputSchema.parse({
     projectId, scenePath: 'ep2.txt', content: 'Bob:ep2;\n',
   }), options));

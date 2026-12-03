@@ -166,7 +166,8 @@ export async function createProject(input: z.output<typeof createProjectInputSch
   try { state = options.configState ?? await loadLocalConfig(options); }
   catch (error) { return fail('CONFIG_INVALID', error instanceof ConfigError ? error.message : 'Local configuration is invalid'); }
   if (state.status === 'unconfigured') return fail('UNCONFIGURED', 'Local configuration is required');
-  if (!state.config.installRoot) return fail('INSTALL_ROOT_UNCONFIGURED', 'installRoot is required to create a project');
+  const offline = await assertOfflineForWrite(state, options, options.fsOps);
+  if (!offline.ok) return offlineError(offline);
   let root: ProjectRoot | undefined;
   if (input.rootId) {
     root = state.config.projectRoots.find((item) => item.id === input.rootId);
@@ -183,8 +184,6 @@ export async function createProject(input: z.output<typeof createProjectInputSch
   let target: string;
   try { target = await authorizer.projectWrite(root.id, input.gameDir); }
   catch { return fail('PROJECT_NOT_WRITABLE', 'Target project directory is not authorized for writing'); }
-  const offline = await assertOfflineForWrite(state, options, options.fsOps);
-  if (!offline.ok) return offlineError(offline);
   const lstatFn = options.fsOps?.lstat ?? fs.lstat;
   try { if (await exists(target, lstatFn)) return fail('PROJECT_ALREADY_EXISTS', 'Target project already exists'); }
   catch { return fail('PROJECT_NOT_WRITABLE', 'Target project cannot be inspected'); }
