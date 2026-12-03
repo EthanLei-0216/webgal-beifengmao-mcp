@@ -85,7 +85,7 @@ export async function assertOfflineForWrite(state: ConfigState, options: Discove
 }
 export function offlineError(result: OfflineError) {
   return businessError(result.errorCode, result.errorCode === 'INSTALL_ROOT_UNCONFIGURED'
-    ? '只读工具仅需配置 projectRoots；所有离线写入/创建/恢复工具必须配置 installRoot，以核验本地编辑器与导出服务处于离线状态并保护安装目录'
+    ? 'installRoot must be configured for offline write, project creation, and backup restore tools to verify that local editor and export services are offline'
     : result.errorCode === 'EDITOR_SERVICE_ACTIVE'
     ? 'Save and close the editor before an offline write' : result.errorCode === 'EXPORT_JOB_ACTIVE'
       ? 'Writing to a project is forbidden while export jobs are active. Do not forcibly close the service; wait for export to finish or cancel it with control_export_job before closing the editor for an offline write'
